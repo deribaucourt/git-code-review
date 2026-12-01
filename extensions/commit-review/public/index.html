@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Commit Review</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <div class="topbar">
+    <h1>Commit Review</h1>
+    <span id="repo-path" class="topbar-path"></span>
+    <button id="refresh-button" class="action-button" type="button" aria-label="Reload the commit stack" title="Reload the commit stack">Reload</button>
+  </div>
+  <main id="review" class="review-panel" aria-label="Commit review"></main>
+  <output id="toast" class="toast" aria-live="polite"></output>
+</body>
+</html>

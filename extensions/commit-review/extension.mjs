@@ -1,0 +1,82 @@
+import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import { repoContext } from "./git.mjs";
+import { scheduleRecord } from "./service.mjs";
+import { createReviewTools } from "./tools.mjs";
+import { sendEvent, startServer, stopServer } from "./server.mjs";
+
+const emptySchema = { type: "object", additionalProperties: false, properties: {} };
+
+// Tool handlers get no working directory, so the latest one reported by hooks or the canvas is kept.
+let sessionCwd = process.cwd();
+function trackToolCall(input) {
+    if (!input?.workingDirectory) return;
+    sessionCwd = input.workingDirectory;
+    // A tool call may have amended or rebased commits; record their new patchsets in the background.
+    scheduleRecord(sessionCwd).catch(() => {});
+}
+
+function notify(instanceId, event, data) {
+    if (sendEvent(instanceId, event, data)) return;
+    throw new CanvasError("not_open", `No Commit Review canvas is open as ${instanceId}.`);
+}
+
+// Starts the page server for one canvas panel, on the session's repository.
+async function openPanel({ instanceId, session: info }) {
+    const cwd = info?.workingDirectory;
+    if (!cwd) throw new CanvasError("no_working_directory", "Commit Review needs the session's working directory to find its repository.");
+    sessionCwd = cwd;
+    const { url } = await startServer(instanceId, { cwd, sendPrompt: (prompt) => session.send({ prompt }) })
+        .catch((error) => Promise.reject(new CanvasError("not_a_git_repository", error.message)));
+    const { branch } = await repoContext(cwd);
+    return { title: "Commit Review", status: branch ?? "Detached HEAD", url };
+}
+
+const session = await joinSession({
+    tools: createReviewTools(() => sessionCwd),
+    hooks: {
+        onUserPromptSubmitted: (input) => {
+            if (input?.workingDirectory) sessionCwd = input.workingDirectory;
+        },
+        onPostToolUse: trackToolCall,
+        onPostToolUseFailure: trackToolCall,
+    },
+    canvases: [
+        createCanvas({
+            id: "commit-review",
+            displayName: "Commit Review",
+            description: "Review the current branch's commits one by one, Gerrit-style: per-line comment threads on code and commit messages, and patchset comparison across the agent's rewrites, tracked by Change-Id.",
+            inputSchema: emptySchema,
+            actions: [
+                {
+                    name: "open_commit",
+                    description: "Show one commit of the current branch, by Change-Id or SHA.",
+                    inputSchema: {
+                        type: "object",
+                        additionalProperties: false,
+                        properties: {
+                            changeId: { type: "string", pattern: "^I[0-9a-f]{40}$" },
+                            sha: { type: "string", pattern: "^[0-9a-f]{4,64}$" },
+                        },
+                    },
+                    handler: async (ctx) => {
+                        const { changeId, sha } = ctx.input || {};
+                        if (!changeId === !sha) throw new CanvasError("invalid_input", "Pass exactly one of changeId or sha.");
+                        notify(ctx.instanceId, "open-commit", { changeId, sha });
+                        return { changeId, sha };
+                    },
+                },
+                {
+                    name: "refresh",
+                    description: "Reload the commit stack, for example after commits were made outside the agent.",
+                    inputSchema: emptySchema,
+                    handler: async (ctx) => {
+                        notify(ctx.instanceId, "review", {});
+                        return { refreshed: true };
+                    },
+                },
+            ],
+            open: openPanel,
+            onClose: ({ instanceId }) => stopServer(instanceId),
+        }),
+    ],
+});
