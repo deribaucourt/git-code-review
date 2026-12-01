@@ -1,0 +1,9 @@
+{
+  "name": "commit-review-dev",
+  "private": true,
+  "type": "module",
+  "description": "Development tooling for the commit-review plugin. The extension itself has no dependencies.",
+  "scripts": {
+    "test": "node --test"
+  }
+}
