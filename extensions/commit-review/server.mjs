@@ -107,7 +107,7 @@ function openStream(canvas, req, res) {
 
 const api = {
     "GET /api/events": openStream,
-    "POST /api/stack": (canvas, body) => getStack(canvas.cwd, { enable: body.enable === true }),
+    "POST /api/stack": async (canvas, body) => ({ ...await getStack(canvas.cwd, { enable: body.enable === true }), waiting: canvas.waiting }),
     "POST /api/branches": (canvas) => listBranches(canvas.cwd),
     "POST /api/change": (canvas, { changeId, sha, base, patchset, fullFiles }) =>
         getChange(canvas.cwd, { changeId, sha, base, patchset, fullFiles }),
@@ -133,10 +133,30 @@ const api = {
         const stack = await getStack(canvas.cwd);
         const unresolved = stack.commits.reduce((total, commit) => total + commit.unresolved, 0);
         if (!unresolved && !published) throw new ReviewInputError("There are no comments to send.");
-        if (unresolved) await canvas.sendPrompt(buildAddressCommentsPrompt(stack.branch, unresolved));
+        if (unresolved) {
+            await canvas.agent.send(buildAddressCommentsPrompt(stack.branch, unresolved));
+            setWaiting(canvas, true);
+        }
         return { sent: unresolved > 0, published };
     },
+    // Stops waiting even when the abort fails, so a session that went away never locks the page.
+    "POST /api/cancel": async (canvas) => {
+        const aborted = await canvas.agent.abort().then(() => true, () => false);
+        setWaiting(canvas, false);
+        return { aborted };
+    },
 };
+
+function setWaiting(canvas, waiting) {
+    if (canvas.waiting === waiting) return;
+    canvas.waiting = waiting;
+    broadcast(canvas, "agent", { waiting });
+}
+
+// The agent finished its turn, so whatever it did with the comments is now in the threads.
+export function agentIdle() {
+    for (const canvas of canvases.values()) setWaiting(canvas, false);
+}
 
 async function handle(canvas, req, res) {
     const { pathname } = new URL(req.url || "/", canvas.origin);
@@ -158,16 +178,17 @@ async function handle(canvas, req, res) {
 }
 
 // Opening a canvas that is already open only points it at the session's current directory.
-export async function startServer(instanceId, { cwd, sendPrompt }) {
+// agent is { send(prompt), abort() } for the session the canvas belongs to.
+export async function startServer(instanceId, { cwd, agent }) {
     const reviewKey = (await repoContext(cwd)).key;
     const open = canvases.get(instanceId);
     if (open) {
-        Object.assign(open, { cwd, sendPrompt, reviewKey });
+        Object.assign(open, { cwd, agent, reviewKey });
         broadcast(open, "review", { key: reviewKey });
         return open;
     }
 
-    const canvas = { instanceId, cwd, sendPrompt, reviewKey, token: randomBytes(24).toString("base64url"), streams: new Set() };
+    const canvas = { instanceId, cwd, agent, reviewKey, waiting: false, token: randomBytes(24).toString("base64url"), streams: new Set() };
     canvas.server = createServer((req, res) => {
         handle(canvas, req, res).catch((error) => {
             if (res.headersSent) return res.destroy();

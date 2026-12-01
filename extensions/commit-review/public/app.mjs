@@ -38,6 +38,7 @@ const review = createReview({
 
 const handlers = {
   review: () => review.reload(),
+  agent: ({ waiting }) => review.setWaiting(waiting),
   "open-commit": ({ changeId, sha }) => review.openCommit(changeId ? { changeId } : { sha }),
 };
 

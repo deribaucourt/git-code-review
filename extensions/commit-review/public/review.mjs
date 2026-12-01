@@ -96,11 +96,12 @@ export function createReview({ root, post, showToast, onStack }) {
       type: "button",
       className: "action-button primary",
       text: unresolved ? `Send ${plural(unresolved, "comment")} to agent` : stack.drafts ? `Publish ${plural(stack.drafts, "draft")}` : "No open comments",
-      disabled: !unresolved && !stack.drafts,
+      disabled: stack.waiting || (!unresolved && !stack.drafts),
       title: "Publish your drafts and ask the agent to address every unresolved thread",
       onclick: (event) => run(async () => {
         const { sent } = await post("/api/send", {});
-        showToast(sent ? "Comments sent to the agent" : "Drafts published");
+        if (sent) setWaiting(true);
+        else showToast("Drafts published");
       }, event.currentTarget),
     });
 
@@ -132,12 +133,37 @@ export function createReview({ root, post, showToast, onStack }) {
     ]));
     fill(stackColumn, [
       labels,
-      el("div", { className: "review-stack-actions" }, [baseSelect, send]),
+      el("div", { className: "review-stack-actions" }, [baseSelect, send, stack.waiting && waitingStatus()]),
       notice,
       rows.length
         ? el("ol", { className: "review-commits" }, rows)
         : el("p", { className: "review-notice", text: stack.base ? `No commits ahead of ${stack.base.ref}.` : "This branch has no commits." }),
     ]);
+  }
+
+  // Shown under the disabled send button while the agent works on the comments.
+  function waitingStatus() {
+    return el("div", { className: "review-waiting", role: "status" }, [
+      el("span", { className: "spinner", "aria-hidden": "true" }),
+      el("span", { text: "Waiting for the agent…" }),
+      el("button", {
+        type: "button",
+        className: "action-button",
+        text: "Cancel",
+        title: "Stop the agent's turn. Use this too if the session has ended",
+        onclick: (event) => run(async () => {
+          const { aborted } = await post("/api/cancel", {});
+          setWaiting(false);
+          if (!aborted) showToast("The agent could not be reached. Stopped waiting");
+        }, event.currentTarget),
+      }),
+    ]);
+  }
+
+  function setWaiting(waiting) {
+    if (!state.stack || state.stack.waiting === waiting) return;
+    state.stack.waiting = waiting;
+    renderStack();
   }
 
   function openComposer(key, initialText) {
@@ -416,6 +442,7 @@ export function createReview({ root, post, showToast, onStack }) {
 
   return {
     reload,
+    setWaiting,
     openCommit(selection) {
       select(selection);
       return reload();

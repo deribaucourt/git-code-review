@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright";
-import { changeId, createRepo, useCopilotHome } from "../extensions/commit-review/fixtures.mjs";
+import { changeId, createRepo, fakeAgent, useCopilotHome } from "../extensions/commit-review/fixtures.mjs";
 import { listThreads, reply, scheduleRecord } from "../extensions/commit-review/service.mjs";
 import { startServer, stopServer } from "../extensions/commit-review/server.mjs";
 
@@ -13,7 +13,7 @@ test("review a commit in the canvas and see the agent answer", async (t) => {
     repo.commit(`Add greeting\n\nChange-Id: ${changeId(1)}`, { "hello.txt": `hello\n${tail}` });
 
     const prompts = [];
-    const entry = await startServer("ui-test", { cwd: repo.dir, sendPrompt: async (prompt) => prompts.push(prompt) });
+    const entry = await startServer("ui-test", { cwd: repo.dir, agent: fakeAgent(prompts) });
     t.after(() => stopServer("ui-test"));
     const browser = await chromium.launch();
     t.after(() => browser.close());
@@ -42,9 +42,16 @@ test("review a commit in the canvas and see the agent answer", async (t) => {
 
     // Drafts stay hidden from the agent until they are sent.
     assert.deepEqual((await listThreads(repo.dir)).threads, []);
-    await page.getByRole("button", { name: /Send 1 comment to agent/ }).click();
-    await page.getByText("Comments sent to the agent").waitFor();
+    const send = page.getByRole("button", { name: /Send 1 comment to agent/ });
+    await send.click();
+    // The page waits for the agent with the send button grayed out, and Cancel stops waiting.
+    const waiting = page.getByRole("status").filter({ hasText: "Waiting for the agent" });
+    await waiting.waitFor();
+    assert.equal(await page.locator(".review-stack-actions .primary").isDisabled(), true);
     assert.match(prompts[0], /"topic"/);
+    await waiting.getByRole("button", { name: "Cancel" }).click();
+    await waiting.waitFor({ state: "detached" });
+    assert.equal(entry.agent.aborts, 1);
     await page.locator(".review-thread .badge", { hasText: "Draft" }).waitFor({ state: "detached" });
     assert.equal(await page.getByRole("button", { name: "Edit" }).count(), 0);
 

@@ -2,7 +2,7 @@ import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/exte
 import { repoContext } from "./git.mjs";
 import { scheduleRecord } from "./service.mjs";
 import { createReviewTools } from "./tools.mjs";
-import { sendEvent, startServer, stopServer } from "./server.mjs";
+import { agentIdle, sendEvent, startServer, stopServer } from "./server.mjs";
 
 const emptySchema = { type: "object", additionalProperties: false, properties: {} };
 
@@ -25,11 +25,16 @@ async function openPanel({ instanceId, session: info }) {
     const cwd = info?.workingDirectory;
     if (!cwd) throw new CanvasError("no_working_directory", "Commit Review needs the session's working directory to find its repository.");
     sessionCwd = cwd;
-    const { url } = await startServer(instanceId, { cwd, sendPrompt: (prompt) => session.send({ prompt }) })
+    const { url } = await startServer(instanceId, { cwd, agent })
         .catch((error) => Promise.reject(new CanvasError("not_a_git_repository", error.message)));
     const { branch } = await repoContext(cwd);
     return { title: "Commit Review", status: branch ?? "Detached HEAD", url };
 }
+
+const agent = {
+    send: (prompt) => session.send({ prompt }),
+    abort: () => session.abort(),
+};
 
 const session = await joinSession({
     tools: createReviewTools(() => sessionCwd),
@@ -80,3 +85,5 @@ const session = await joinSession({
         }),
     ],
 });
+
+session.on("session.idle", agentIdle);

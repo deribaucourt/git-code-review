@@ -12,6 +12,8 @@ Select a commit to see its message and diff. Each file has a **Full file**
 toggle. Choose a line, of the code or of the message, to start a thread.
 Comments stay as drafts, which you can edit or discard, until you choose
 **Send to agent**. Copilot then gets a prompt asking it to address them.
+The button stays grayed out, with a spinner under it, until the agent's turn
+ends. **Cancel** stops the turn, and stops waiting even if the session is gone.
 
 ## Patchsets
 

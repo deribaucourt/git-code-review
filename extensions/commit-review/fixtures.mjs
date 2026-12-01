@@ -52,3 +52,15 @@ export function useCopilotHome(t) {
     });
     return home;
 }
+
+// Stands in for the session: records prompts and counts aborts. Pass failAbort to act like a session that went away.
+export function fakeAgent(prompts, { failAbort = false } = {}) {
+    return {
+        aborts: 0,
+        send: async (prompt) => { prompts.push(prompt); },
+        async abort() {
+            this.aborts += 1;
+            if (failAbort) throw new Error("session ended");
+        },
+    };
+}

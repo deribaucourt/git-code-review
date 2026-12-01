@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
 import test from "node:test";
-import { changeId, createRepo, useCopilotHome } from "./fixtures.mjs";
+import { changeId, createRepo, fakeAgent, useCopilotHome } from "./fixtures.mjs";
 import { reply } from "./service.mjs";
-import { isTrustedRequest, startServer, stopServer } from "./server.mjs";
+import { agentIdle, isTrustedRequest, startServer, stopServer } from "./server.mjs";
 
 const fake = { host: "127.0.0.1:54321", origin: "http://127.0.0.1:54321", token: "private-token" };
 const authorized = (headers) => isTrustedRequest({ headers: { host: fake.host, "x-commit-review-token": fake.token, ...headers } }, fake);
@@ -18,13 +18,13 @@ test("loopback API requires its token and rejects foreign hosts and origins", ()
     assert.equal(authorized({ "sec-fetch-site": "cross-site" }), false);
 });
 
-async function openServer(t) {
+async function openServer(t, agentOptions) {
     useCopilotHome(t);
     const repo = createRepo(t);
     repo.git("switch", "-q", "-c", "topic");
     repo.commit(`Add greeting\n\nChange-Id: ${changeId(1)}`, { "hello.txt": "hello\n" });
     const prompts = [];
-    const entry = await startServer(`test-${process.hrtime.bigint()}`, { cwd: repo.dir, sendPrompt: async (prompt) => prompts.push(prompt) });
+    const entry = await startServer(`test-${process.hrtime.bigint()}`, { cwd: repo.dir, agent: fakeAgent(prompts, agentOptions) });
     t.after(() => stopServer(entry.instanceId));
     const headers = { "x-commit-review-token": entry.token };
     const post = async (path, body, extra = headers) => {
@@ -68,6 +68,25 @@ test("review API threads comments and hands them to the agent", async (t) => {
     await reply(entry.cwd, { threadId: created.body.id, body: "Done", resolve: false, author: "agent" });
     const change = (await post("/api/change", { changeId: changeId(1) })).body;
     assert.deepEqual(change.threads[0].comments.map((comment) => [comment.author, comment.body]), [["user", "Say hello instead"], ["agent", "Done"]]);
+});
+
+test("the page waits for the agent until it goes idle or the user cancels", async (t) => {
+    const { entry, post } = await openServer(t, { failAbort: true });
+    const comment = () => post("/api/thread", { changeId: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 1, body: "Say hi" });
+    const waiting = async () => (await post("/api/stack", {})).body.waiting;
+
+    await comment();
+    await post("/api/send", {});
+    assert.equal(await waiting(), true);
+    agentIdle();
+    assert.equal(await waiting(), false);
+
+    await comment();
+    await post("/api/send", {});
+    // The session is gone, so the abort fails, and the page must still stop waiting.
+    assert.deepEqual((await post("/api/cancel", {})).body, { aborted: false });
+    assert.equal(entry.agent.aborts, 1);
+    assert.equal(await waiting(), false);
 });
 
 test("review API answers invalid input with 400", async (t) => {
