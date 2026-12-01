@@ -27,7 +27,7 @@ The extension records patchsets by itself after each of your tool calls. Don't c
 
 ## Addressing review comments
 
-1. Call `review_list_threads`. Each thread names its Change-Id, the commit's current SHA, the path and line, and the quoted line. Path `/COMMIT_MSG` means the commit message. Side `a` means the comment is on the parent's version of the file.
+1. Call `review_list_threads`. Each thread names its Change-Id, the commit's current SHA, the path and line, and the quoted line. Path `/COMMIT_MSG` means the commit message. Side `a` means the comment is on the parent's version of the file. A thread with no Change-Id sits on a commit that had none, and `commit` is that commit's SHA when the user commented. Give the commit a fresh Change-Id when you rework it.
 2. Fix each point in the commit the thread belongs to, not in a new commit on top. A comment on the message means rewording that commit.
 3. Run the project's tests or build if the change touched code.
 4. Answer every thread with `review_reply`. Say what you changed in a sentence or two. Pass `resolve: true` only when you made the change. If you disagree or need an answer, reply and leave the thread open. The user decides.

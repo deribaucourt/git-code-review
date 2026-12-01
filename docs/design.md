@@ -57,7 +57,7 @@ Each commit carries a Gerrit `Change-Id: I<40 hex>` trailer in its message, and 
 - keep the existing Change-Id when it amends, rebases, fixes up or rewords a commit,
 - give a split-off commit a new Change-Id, and keep one of the originals when it squashes.
 
-A commit without a Change-Id still shows up in the stack with a warning marker. It gets no patchset history and no threads until it has an id.
+A commit without a Change-Id, or with one another commit already uses, still shows up in the stack with a warning marker. Hovering the marker says why it matters. The commit gets no patchset history. It still takes comments, and they go to the agent like any other, but the threads are keyed by the commit's SHA. Once the agent rewrites the commit, they no longer show on it. The agent still gets them through `review_list_threads`, with `currentSha: null`.
 
 ### Patchsets
 

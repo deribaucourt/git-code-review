@@ -89,8 +89,15 @@ export function scheduleRecord(cwd) {
     return scheduledRecords.get(cwd);
 }
 
+const usableId = (commit) => (commit.duplicate ? null : commit.changeId);
+
+// Threads follow a change by its Change-Id. A commit without a usable one can only hold
+// threads by its SHA, and they lose the commit as soon as it is rewritten.
+const threadKey = (thread) => thread.changeId || thread.commit;
+const commitKey = (commit) => usableId(commit) || commit.sha;
+
 function latestPatchset(patchsets, commit) {
-    return commit.changeId && !commit.duplicate ? patchsets.get(commit.changeId)?.at(-1)?.number ?? null : null;
+    return usableId(commit) ? patchsets.get(commit.changeId)?.at(-1)?.number ?? null : null;
 }
 
 export async function getStack(cwd, { enable = false } = {}) {
@@ -100,7 +107,7 @@ export async function getStack(cwd, { enable = false } = {}) {
     for (const thread of entry?.threads || []) {
         drafts += thread.comments.filter((comment) => comment.draft).length;
         const map = thread.resolved ? counts.resolved : counts.unresolved;
-        map.set(thread.changeId, (map.get(thread.changeId) || 0) + 1);
+        map.set(threadKey(thread), (map.get(threadKey(thread)) || 0) + 1);
     }
     return {
         enabled: Boolean(entry),
@@ -117,8 +124,8 @@ export async function getStack(cwd, { enable = false } = {}) {
             changeId: commit.changeId,
             duplicate: commit.duplicate,
             patchset: latestPatchset(patchsets, commit),
-            unresolved: commit.duplicate ? 0 : counts.unresolved.get(commit.changeId) || 0,
-            resolved: commit.duplicate ? 0 : counts.resolved.get(commit.changeId) || 0,
+            unresolved: counts.unresolved.get(commitKey(commit)) || 0,
+            resolved: counts.resolved.get(commitKey(commit)) || 0,
         })),
     };
 }
@@ -141,7 +148,7 @@ export async function getChange(cwd, { changeId, sha, base = "parent", patchset,
     const commit = stack.find((candidate) => changeId
         ? candidate.changeId === changeId && !candidate.duplicate
         : candidate.sha.startsWith(sha.toLowerCase()));
-    const id = changeId || (commit?.duplicate ? null : commit?.changeId) || null;
+    const id = changeId || (commit && usableId(commit)) || null;
     const recorded = id ? patchsets.get(id) : null;
     check(recorded?.length || commit, "That change is not in the review stack.");
     const revisions = recorded?.length ? recorded : [{ number: null, sha: commit.sha }];
@@ -173,25 +180,27 @@ export async function getChange(cwd, { changeId, sha, base = "parent", patchset,
         })),
         shown: shown.number,
         base: baseRevision?.number ?? "parent",
-        // Which stored threads belong on each side of this comparison; null when the commit can't carry threads.
-        anchors: id ? {
+        // Which stored threads belong on each side of this comparison.
+        anchors: {
             right: { patchset: shown.number, side: "b" },
             left: baseRevision ? { patchset: baseRevision.number, side: "b" } : { patchset: shown.number, side: "a" },
-        } : null,
+        },
         files: [messageFile, ...files],
-        threads: id ? entry.threads.filter((thread) => thread.changeId === id) : [],
+        threads: entry.threads.filter((thread) => threadKey(thread) === (id || shown.sha)),
     };
 }
 
-export async function addThread(cwd, { changeId, patchset, side, path, line, body }) {
-    check(isChangeId(changeId), "Comments need a commit with a Change-Id.");
+export async function addThread(cwd, { changeId, sha, patchset, side, path, line, body }) {
+    check(isChangeId(changeId) || (typeof sha === "string" && /^[0-9a-f]{40,64}$/.test(sha)), "Give a Change-Id or a full commit SHA.");
     check(side === "a" || side === "b", "Side must be \"a\" or \"b\".");
     check(typeof path === "string" && path && path.length <= 4096, "A file path is required.");
     check(Number.isInteger(line) && line > 0, "Line must be a positive integer.");
     const text = cleanBody(body);
-    const { context, patchsets } = await syncStack(cwd, { enable: true });
-    const revision = patchsets.get(changeId)?.find((candidate) => candidate.number === patchset);
-    check(revision, "That patchset does not exist.");
+    const { context, stack, patchsets } = await syncStack(cwd, { enable: true });
+    const revision = isChangeId(changeId)
+        ? patchsets.get(changeId)?.find((candidate) => candidate.number === patchset)
+        : stack.some((commit) => commit.sha === sha && !usableId(commit)) && { number: null, sha };
+    check(revision, isChangeId(changeId) ? "That patchset does not exist." : "That commit is not in the review stack without a Change-Id.");
     const rev = side === "a" ? await parentRevision(context.root, revision.sha) : revision.sha;
     const lineText = path === COMMIT_MSG
         ? side === "b" ? (await commitMessage(context.root, rev)).split("\n")[line - 1] ?? null : null
@@ -200,8 +209,9 @@ export async function addThread(cwd, { changeId, patchset, side, path, line, bod
 
     const thread = {
         id: randomUUID(),
-        changeId,
-        patchset,
+        changeId: isChangeId(changeId) ? changeId : null,
+        ...(!isChangeId(changeId) && { commit: sha }),
+        patchset: revision.number,
         side,
         path,
         line,
@@ -286,12 +296,12 @@ export async function listThreads(cwd, { includeResolved = false } = {}) {
     return {
         branch: context.branch,
         threads: entry.threads.map(agentView).filter((thread) => thread && (includeResolved || !thread.resolved)).map((thread) => {
-            const commit = stack.find((candidate) => candidate.changeId === thread.changeId && !candidate.duplicate);
+            const commit = stack.find((candidate) => commitKey(candidate) === threadKey(thread));
             return {
                 ...thread,
                 currentSha: commit?.sha ?? null,
                 currentSubject: commit?.subject ?? null,
-                latestPatchset: patchsets.get(thread.changeId)?.at(-1)?.number ?? null,
+                latestPatchset: thread.changeId ? patchsets.get(thread.changeId)?.at(-1)?.number ?? null : null,
             };
         }),
     };

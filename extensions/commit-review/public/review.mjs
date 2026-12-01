@@ -1,6 +1,7 @@
 const COMMIT_MSG = "/COMMIT_MSG";
 const ROOT_BASE = ":root";
 const STATUS_LABELS = { A: "Added", D: "Deleted", R: "Renamed", M: "Modified" };
+const NO_ID_LIMITS = "You can still comment and send it to the agent, but no patchsets get recorded, and its threads lose track of the commit once the agent rewrites it.";
 
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
@@ -126,8 +127,8 @@ export function createReview({ root, post, showToast, onStack }) {
           commit.patchset && el("span", { text: `PS ${commit.patchset}` }),
           commit.unresolved > 0 && el("span", { className: "badge open", text: `${commit.unresolved} open` }),
           commit.resolved > 0 && el("span", { className: "badge closed", text: `${commit.resolved} closed` }),
-          !commit.changeId && el("span", { className: "badge warning", text: "No Change-Id", title: "Comments and patchsets need a Change-Id trailer" }),
-          commit.duplicate && el("span", { className: "badge warning", text: "Duplicate Change-Id" }),
+          !commit.changeId && el("span", { className: "badge warning", text: "No Change-Id", title: `This commit has no Change-Id trailer. ${NO_ID_LIMITS}` }),
+          commit.duplicate && el("span", { className: "badge warning", text: "Duplicate Change-Id", title: `Another commit on the branch has the same Change-Id. ${NO_ID_LIMITS}` }),
         ]),
       ]),
     ]));
@@ -278,7 +279,7 @@ export function createReview({ root, post, showToast, onStack }) {
       const nodes = threads.map(renderThread);
       if (state.composer === `new:${key}`) {
         nodes.push(composer(`new:${key}`, "Leave a comment", (body) => post("/api/thread", {
-          changeId: change.changeId, patchset: anchor.patchset, side: anchor.side, path, line, body,
+          changeId: change.changeId ?? undefined, sha: change.changeId ? undefined : change.sha, patchset: anchor.patchset, side: anchor.side, path, line, body,
         }).then(reload)));
       }
       return nodes.length ? [el("tr", { className: "review-thread-row" }, [el("td", { colspan: "4" }, nodes)])] : [];
@@ -372,7 +373,7 @@ export function createReview({ root, post, showToast, onStack }) {
           change.changeId && el("code", { text: change.changeId, title: "Change-Id" }),
           !change.inStack && el("span", { className: "badge warning", text: "No longer in the branch" }),
         ]),
-        !change.anchors && el("p", { className: "review-notice", text: "This commit has no usable Change-Id, so it can't take comments." }),
+        !change.changeId && el("p", { className: "review-notice", text: `This commit has no usable Change-Id. ${NO_ID_LIMITS}` }),
         compareBar(change),
       ]),
       elsewhere.length > 0 && el("section", { className: "review-elsewhere" }, [

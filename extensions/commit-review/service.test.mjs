@@ -158,12 +158,25 @@ test("full context applies only to the requested files", async (t) => {
     await assert.rejects(getChange(repo.dir, { changeId: changeId(3), fullFiles: "misc.txt" }), /fullFiles/);
 });
 
-test("commits without a Change-Id are viewable but take no comments", async (t) => {
+test("commits without a Change-Id take comments by SHA until they are rewritten", async (t) => {
     const repo = topicRepo(t);
-    const change = await getChange(repo.dir, { sha: repo.git("rev-parse", "HEAD") });
+    const sha = repo.git("rev-parse", "HEAD");
+    const change = await getChange(repo.dir, { sha });
     assert.equal(change.changeId, null);
-    assert.equal(change.anchors, null);
-    assert.deepEqual(change.patchsets, [{ number: null, sha: repo.git("rev-parse", "HEAD"), rebaseOnly: false }]);
+    assert.deepEqual(change.anchors.right, { patchset: null, side: "b" });
+    assert.deepEqual(change.patchsets, [{ number: null, sha, rebaseOnly: false }]);
+
+    const thread = await addThread(repo.dir, { sha, patchset: null, side: "b", path: COMMIT_MSG, line: 1, body: "Reword" });
+    assert.deepEqual([thread.changeId, thread.commit, thread.lineText], [null, sha, repo.git("log", "-1", "--format=%s")]);
+    assert.equal((await getChange(repo.dir, { sha })).threads.length, 1);
+    assert.equal((await getStack(repo.dir)).commits.find((commit) => commit.sha === sha).unresolved, 1);
+    await assert.rejects(addThread(repo.dir, { sha: repo.git("rev-parse", "main"), side: "b", path: COMMIT_MSG, line: 1, body: "x" }),
+        /not in the review stack/);
+
+    await publishDrafts(repo.dir);
+    repo.git("commit", "-q", "--amend", "-m", "Reworded");
+    const [listed] = (await listThreads(repo.dir)).threads;
+    assert.deepEqual([listed.commit, listed.currentSha], [sha, null]);
 });
 
 test("worktrees of one repository share their review data", async (t) => {

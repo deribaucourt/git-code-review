@@ -111,8 +111,8 @@ const api = {
     "POST /api/branches": (canvas) => listBranches(canvas.cwd),
     "POST /api/change": (canvas, { changeId, sha, base, patchset, fullFiles }) =>
         getChange(canvas.cwd, { changeId, sha, base, patchset, fullFiles }),
-    "POST /api/thread": (canvas, { changeId, patchset, side, path, line, body }) =>
-        addThread(canvas.cwd, { changeId, patchset, side, path, line, body }),
+    "POST /api/thread": (canvas, { changeId, sha, patchset, side, path, line, body }) =>
+        addThread(canvas.cwd, { changeId, sha, patchset, side, path, line, body }),
     "POST /api/reply": (canvas, { threadId, body, resolve }) =>
         reply(canvas.cwd, { threadId, body, resolve, author: "user" }),
     "POST /api/edit": async (canvas, { threadId, commentId, body }) => {
