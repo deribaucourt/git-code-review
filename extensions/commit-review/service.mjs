@@ -14,6 +14,7 @@ import {
     readPatchsets,
     recordPatchsets,
     repoContext,
+    ROOT_BASE,
     resolveBranchRefs,
 } from "./git.mjs";
 import { readStore, serialized, updateStore } from "./store.mjs";
@@ -106,6 +107,7 @@ export async function getStack(cwd, { enable = false } = {}) {
         root: context.root,
         branch: context.branch,
         base: refs.base,
+        baseChoice: entry?.base ?? null,
         remote: refs.remote,
         drafts,
         commits: stack.map((commit) => ({
@@ -298,7 +300,7 @@ export async function listThreads(cwd, { includeResolved = false } = {}) {
 export async function setBase(cwd, ref) {
     check(ref === null || (typeof ref === "string" && ref && !ref.startsWith("-")), "Invalid base ref.");
     const context = await requireBranch(cwd);
-    if (ref) {
+    if (ref && ref !== ROOT_BASE) {
         const verified = await git(context.root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { allowFailure: true });
         check(!verified.error, `Unknown ref: ${ref}`);
     }

@@ -1,4 +1,5 @@
 const COMMIT_MSG = "/COMMIT_MSG";
+const ROOT_BASE = ":root";
 const STATUS_LABELS = { A: "Added", D: "Deleted", R: "Renamed", M: "Modified" };
 
 function el(tag, props = {}, children = []) {
@@ -73,7 +74,7 @@ export function createReview({ root, post, showToast, onStack }) {
       el("span", { className: "ref-label current", text: stack.branch, title: "Current branch" }),
       stack.remote && el("span", { className: "ref-label remote", text: `${stack.remote.ref} ${divergence(stack.remote)}`, title: "Remote copy of this branch" }),
       el("span", { className: "review-arrow", text: "onto", "aria-hidden": "true" }),
-      el("span", { className: "ref-label base", text: stack.base ? stack.base.ref : "root", title: stack.base ? "Base branch" : "No base branch found, so the whole history is shown" }),
+      el("span", { className: "ref-label base", text: stack.base ? stack.base.ref : "root", title: stack.base ? "Base branch" : stack.baseChoice === ROOT_BASE ? "The whole history down to the root commit" : "No base branch found, so the whole history is shown" }),
       stack.base && el("span", { className: "review-arrow", text: divergence(stack.base) }),
     ]);
 
@@ -82,6 +83,7 @@ export function createReview({ root, post, showToast, onStack }) {
       await reload();
     }) }, [
       el("option", { value: "", text: "Base: automatic" }),
+      el("option", { value: ROOT_BASE, text: "Base: root commit", selected: stack.baseChoice === ROOT_BASE }),
       ...state.branchNames.filter((name) => name !== stack.branch).map((name) => el("option", {
         value: name,
         text: `Base: ${name}`,

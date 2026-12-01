@@ -86,6 +86,9 @@ export async function listBranches(cwd) {
     return stdout.split(/\r?\n/).map((line) => line.split(UNIT)).filter(([name, symref]) => name && !symref).map(([name]) => name);
 }
 
+// A stored base that asks for the whole history. Git refuses ':' in ref names, so it can't clash with a branch.
+export const ROOT_BASE = ":root";
+
 // The base is where the stack will land, so a same-named upstream is the branch's remote copy, not its base.
 export async function resolveBranchRefs(root, branch, chosenBase) {
     const [refsResult, originHead] = await Promise.all([
@@ -107,18 +110,20 @@ export async function resolveBranchRefs(root, branch, chosenBase) {
         ? upstream.upstreamShort
         : null;
 
+    const automaticBase = () => {
+        if (upstream && !remoteCopy) return upstream.upstreamShort;
+        const originDefault = originHead.stdout.replace(/^refs\/remotes\//, "");
+        if (originDefault) return originDefault;
+        const remotes = refs.filter((ref) => ref.remote && /\/(?:main|master)$/.test(ref.short));
+        return ["origin/main", "origin/master"].find((name) => shorts.has(name)) || remotes[0]?.short
+            || ["main", "master"].find((name) => name !== branch && shorts.has(name)) || null;
+    };
     let base = null;
-    if (chosenBase) {
+    if (chosenBase && chosenBase !== ROOT_BASE) {
         const verified = await git(root, ["rev-parse", "--verify", "--quiet", `${chosenBase}^{commit}`], { allowFailure: true });
         if (!verified.error) base = chosenBase;
     }
-    if (!base && upstream && !remoteCopy) base = upstream.upstreamShort;
-    if (!base) base = originHead.stdout.replace(/^refs\/remotes\//, "") || null;
-    if (!base) {
-        const remotes = refs.filter((ref) => ref.remote && /\/(?:main|master)$/.test(ref.short));
-        base = ["origin/main", "origin/master"].find((name) => shorts.has(name)) || remotes[0]?.short || null;
-    }
-    if (!base) base = ["main", "master"].find((name) => name !== branch && shorts.has(name)) || null;
+    if (!base && chosenBase !== ROOT_BASE) base = automaticBase();
 
     const [baseDivergence, remoteDivergence] = await Promise.all([
         base ? countDivergence(root, base) : null,

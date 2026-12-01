@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import test from "node:test";
 import { changeId, createRepo, useCopilotHome } from "./fixtures.mjs";
-import { COMMIT_MSG, repoContext } from "./git.mjs";
+import { COMMIT_MSG, repoContext, ROOT_BASE } from "./git.mjs";
 import {
     addThread,
     buildAddressCommentsPrompt,
@@ -184,6 +184,11 @@ test("the chosen base is stored per branch and validated", async (t) => {
     assert.equal(stack.commits.length, 1);
     await assert.rejects(setBase(repo.dir, "--upload-pack=x"), /Invalid base ref/);
     await assert.rejects(setBase(repo.dir, "nope"), /Unknown ref/);
+    await setBase(repo.dir, ROOT_BASE);
+    const whole = await getStack(repo.dir);
+    assert.equal(whole.base, null);
+    assert.equal(whole.baseChoice, ROOT_BASE);
+    assert.equal(whole.commits.at(-1).subject, "Base");
     await setBase(repo.dir, null);
     assert.equal((await getStack(repo.dir)).base.ref, "main");
 });

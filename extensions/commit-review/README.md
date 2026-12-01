@@ -4,7 +4,9 @@ Ask Copilot to open the **Commit Review** canvas. It shows the commits of the
 session's current branch that aren't on its base yet, newest first, with the
 branch, its upstream and the base it's compared against at the top. If the
 branch has no base, for example `main` with no remote, the stack goes down to
-the root commit.
+the root commit. The base menu lets you pick another branch, or **root commit**
+to review the whole history, which helps once `main` is pushed and in sync with
+`origin/main`.
 
 Select a commit to see its message and diff. Each file has a **Full file**
 toggle. Choose a line, of the code or of the message, to start a thread.

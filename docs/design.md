@@ -110,12 +110,12 @@ The skill, `skills/git-commit-review/SKILL.md`, is listed in the plugin manifest
 ### Base branch detection
 
 The base is the branch the stack will land on, never the remote copy of the branch itself. In order:
-1. the user's choice for this branch, made with a "Change base" control in the stack header and stored in the branch's entry in the review file,
+1. the user's choice for this branch, made with a "Change base" control in the stack header and stored in the branch's entry in the review file. Choosing "root commit" stores `:root`, which git can't use as a ref name, and skips the rest of this list,
 2. the branch's upstream (`@{upstream}`), but only when its branch name differs from the local branch name. A same-named upstream is the push target, not the base, and using it would empty the stack after every push,
 3. the remote default branch: `origin/HEAD`, then `origin/main` or `origin/master`, then any remote `main` or `master`,
 4. local `main` or `master`, for repositories with no remote.
 
-With no base at all, the stack reaches down to the root commit (capped at 200 commits), and the base label reads "root".
+With no base at all, or with `:root` chosen, the stack reaches down to the root commit (capped at 200 commits), and the base label reads "root".
 
 ### Testing
 
