@@ -5,5 +5,8 @@
   "description": "Development tooling for the commit-review plugin. The extension itself has no dependencies.",
   "scripts": {
     "test": "node --test"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
   }
 }
