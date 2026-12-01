@@ -1,0 +1,33 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "commit-review",
+  "description": "Review the agent's local commits one at a time, Gerrit-style: per-line comment threads on code and commit messages, patchset comparison across rewrites tracked by Change-Id, and tools for the agent to read and answer your comments.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "author": {
+    "name": "Enguerrand de Ribaucourt",
+    "url": "https://github.com/deribaucourt"
+  },
+  "keywords": [
+    "canvas",
+    "code-review",
+    "commit-history",
+    "copilot-extension",
+    "gerrit",
+    "git",
+    "patchsets"
+  ],
+  "extensions": {
+    "com.github.copilot": {
+      "logo": "assets/preview.png"
+    },
+    "com.github.awesome-copilot": {
+      "extensions": [
+        "./extensions/commit-review"
+      ],
+      "skills": [
+        "./skills/git-commit-review/"
+      ]
+    }
+  }
+}
