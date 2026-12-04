@@ -20,7 +20,7 @@ test("loopback API requires its token and rejects foreign hosts and origins", ()
 
 async function openServer(t, agentOptions) {
     useCopilotHome(t);
-    const repo = createRepo(t);
+    const repo = createRepo(t, { changeIds: true });
     repo.git("switch", "-q", "-c", "topic");
     repo.commit(`Add greeting\n\nChange-Id: ${changeId(1)}`, { "hello.txt": "hello\n" });
     const prompts = [];
@@ -53,7 +53,7 @@ test("review API threads comments and hands them to the agent", async (t) => {
     t.after(() => reader.cancel());
 
     const created = await post("/api/thread", {
-        changeId: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 1, body: "Say hi instead",
+        change: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 1, body: "Say hi instead",
     });
     assert.equal(created.status, 200);
     let seen = "";
@@ -66,13 +66,13 @@ test("review API threads comments and hands them to the agent", async (t) => {
     assert.equal((await post("/api/discard", draft)).status, 400);
 
     await reply(entry.cwd, { threadId: created.body.id, body: "Done", resolve: false, author: "agent" });
-    const change = (await post("/api/change", { changeId: changeId(1) })).body;
+    const change = (await post("/api/change", { change: changeId(1) })).body;
     assert.deepEqual(change.threads[0].comments.map((comment) => [comment.author, comment.body]), [["user", "Say hello instead"], ["agent", "Done"]]);
 });
 
 test("the page waits for the agent until it goes idle or the user cancels", async (t) => {
     const { entry, post } = await openServer(t, { failAbort: true });
-    const comment = () => post("/api/thread", { changeId: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 1, body: "Say hi" });
+    const comment = () => post("/api/thread", { change: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 1, body: "Say hi" });
     const waiting = async () => (await post("/api/stack", {})).body.waiting;
 
     await comment();
@@ -91,7 +91,7 @@ test("the page waits for the agent until it goes idle or the user cancels", asyn
 
 test("review API answers invalid input with 400", async (t) => {
     const { post } = await openServer(t);
-    const bad = await post("/api/thread", { changeId: changeId(1), patchset: 1, side: "c", path: "hello.txt", line: 1, body: "x" });
+    const bad = await post("/api/thread", { change: changeId(1), patchset: 1, side: "c", path: "hello.txt", line: 1, body: "x" });
     assert.equal(bad.status, 400);
     assert.match(bad.body.error, /side/i);
 });

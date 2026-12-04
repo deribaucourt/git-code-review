@@ -32,3 +32,14 @@ test("refuses to read or overwrite a corrupt or foreign file", async (t) => {
         assert.equal(readFileSync(path, "utf8"), content);
     }
 });
+
+test("moves version 1 thread keys to change", async (t) => {
+    useCopilotHome(t);
+    const path = storePath("repo");
+    mkdirSync(dirname(path), { recursive: true });
+    const threads = [{ id: "a", changeId: "I1", commit: null }, { id: "b", changeId: null, commit: "f00" }];
+    writeFileSync(path, JSON.stringify({ format: "commit-review", version: 1, branches: { topic: { base: null, threads } } }));
+    const data = await readStore("repo");
+    assert.equal(data.version, 2);
+    assert.deepEqual(data.branches.topic.threads, [{ id: "a", change: "I1" }, { id: "b", change: "f00" }]);
+});

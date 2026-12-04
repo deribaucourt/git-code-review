@@ -39,7 +39,7 @@ const review = createReview({
 const handlers = {
   review: () => review.reload(),
   agent: ({ waiting }) => review.setWaiting(waiting),
-  "open-commit": ({ changeId, sha }) => review.openCommit(changeId ? { changeId } : { sha }),
+  "open-commit": ({ change, sha }) => review.openCommit(change ? { change } : { sha }),
 };
 
 // Server-sent events, read with fetch because EventSource can't send the token header.

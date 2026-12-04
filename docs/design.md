@@ -19,7 +19,7 @@ The extension is meant for [awesome-copilot](https://github.com/github/awesome-c
 - Below that, the commit stack (base..HEAD), newest first. Each row shows the commit title, short hash, latest patchset number, number of unresolved threads and, in a muted color, number of resolved ones. Clicking a row opens the commit.
 - The commit view shows the commit message and every changed file as diffs. Any line of a file or of the message can carry a Gerrit-style thread with replies and a resolved state.
 - Compare a commit against its parent (the default) or against any earlier patchset of the same change.
-- The agent can list unresolved threads, reply to them and resolve them. A bundled skill teaches it the Change-Id rules, so a new iteration of a commit gets recorded as a new patchset of the same change.
+- The agent can list unresolved threads, reply to them and resolve them. A bundled skill teaches it to keep each commit's identity, so a new iteration of a commit gets recorded as a new patchset of the same change.
 
 ## Non-goals
 
@@ -52,22 +52,27 @@ The extension is meant for [awesome-copilot](https://github.com/github/awesome-c
 
 ### Change identity
 
-Each commit carries a Gerrit `Change-Id: I<40 hex>` trailer in its message, and the trailer stays in the pushed history. This is the user's choice. The bundled skill tells the agent to:
-- add a Change-Id to every new commit (`I` plus 40 random hex chars),
-- keep the existing Change-Id when it amends, rebases, fixes up or rewords a commit,
-- give a split-off commit a new Change-Id, and keep one of the originals when it squashes.
+Change-Id trailers stay in the pushed history, so the extension only relies on them in projects that already use them. Everything else uses the commit title. The two key schemes live in `git.mjs` as `changeIdKeys` and `titleKeys`, objects with the same shape (`name`, `keyOf(commit)`). The rest of the code only sees the resulting key, `change`.
 
-A commit without a Change-Id, or with one another commit already uses, still shows up in the stack with a warning marker. Hovering the marker says why it matters. The commit gets no patchset history. It still takes comments, and they go to the agent like any other, but the threads are keyed by the commit's SHA. Once the agent rewrites the commit, they no longer show on it. The agent still gets them through `review_list_threads`, with `currentSha: null`.
+`usesChangeIds` picks the scheme per stack. A project uses Change-Ids when either holds:
+- one of the last 200 commits of the base carries a `Change-Id` trailer. Without a base (root mode), HEAD's history counts. The stack's own commits don't count when there is a base, so an agent adding trailers on its own doesn't switch the scheme,
+- an agent or contributor guideline file mentions Change-Id: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.github/copilot-instructions.md` or `.github/instructions/`, tracked or not.
+
+**Change-Id scheme.** The key is the last `Change-Id: I<40 hex>` trailer. The skill tells the agent to add one to every new commit, keep it when it amends, rebases, fixes up or rewords, give a split-off commit a new one, and keep one of the originals when it squashes. A commit without a trailer falls back to its title key and shows a "No Change-Id" marker.
+
+**Title scheme.** The key is `T` plus the SHA-1 of the subject line. It is ref-safe and can't clash with a Change-Id. The canvas shows a "Tracked by title" marker whose tooltip lists the limits. The skill tells the agent not to add Change-Ids and to keep titles when it reworks a commit. Rewording a title starts a new change.
+
+When two commits on the stack share a key, the newest keeps it. The older one gets no key and no patchset history, and shows a duplicate marker. It still takes comments, keyed by its SHA. Once the agent rewrites it, they no longer show on it. The agent still gets them through `review_list_threads`, with `currentSha: null`.
 
 ### Patchsets
 
-A change is identified by its local branch plus its Change-Id, the way Gerrit scopes a Change-Id to one branch. This is a builder call. It stops two worktrees, or two stacked branches, that share a Change-Id from fighting over one patchset list. A change cherry-picked to another branch starts a fresh history.
+A change is identified by its local branch plus its key, the way Gerrit scopes a Change-Id to one branch. This is a builder call. It stops two worktrees, or two stacked branches, that share a key from fighting over one patchset list. A change cherry-picked to another branch starts a fresh history.
 
-A patchset is a git ref, `refs/review/<branch>/<change-id>/<n>`, pointing at the commit. `<branch>` is the local branch name, which git allows to contain slashes. The ref keeps old iterations alive through gc and stays out of branch listings. It lives in the common git dir, so every worktree sees it. The refs are the only record of patchsets: numbers come from `git for-each-ref refs/review/<branch>/<change-id>/`. A detached HEAD has no branch, so nothing gets recorded.
+A patchset is a git ref, `refs/review/<branch>/<key>/<n>`, pointing at the commit. `<branch>` is the local branch name, which git allows to contain slashes. The ref keeps old iterations alive through gc and stays out of branch listings. It lives in the common git dir, so every worktree sees it. The refs are the only record of patchsets: numbers come from `git for-each-ref refs/review/<branch>/<key>/`. A detached HEAD has no branch, so nothing gets recorded.
 
 Recording is opt-in per repository and branch. It starts the first time the canvas opens on that branch or the agent calls a review tool there, which creates the branch's entry in the review file. This is a builder call. It keeps the extension from writing `refs/review/*` into a Gerrit checkout, where every commit already has a Change-Id, unless the user wants the review.
 
-Recording means walking base..HEAD and, for each Change-Id whose current SHA isn't its latest ref, creating ref n+1 with `git update-ref`. Recording runs:
+Recording means walking base..HEAD and, for each key whose current SHA isn't its latest ref, creating ref n+1 with `git update-ref`. Recording runs:
 - after every agent tool call (shell commands, file edits) in the session, through the SDK's post-tool-use hook or `tool.execution_complete` event, so an iteration is caught even when the canvas is closed. The hook input carries the working directory. Tool handlers get none, so they use the session's working directory,
 - on canvas open, on refresh, and before each review tool call.
 
@@ -81,16 +86,16 @@ Threads live in private extension data, as the SDK canvas guidance recommends: `
 
 The file is keyed by branch. Each branch entry holds the chosen base and that branch's threads.
 
-A thread records: id, Change-Id, patchset, path (or `/COMMIT_MSG` for the message), side (`a` for the base side, `b` for the commit side), line number, resolved flag, and its comments. A comment records its author (`user` or `agent`), body and timestamp.
+A thread records: id, change key (or SHA, for an untracked duplicate), patchset, path (or `/COMMIT_MSG` for the message), side (`a` for the base side, `b` for the commit side), line number, resolved flag, and its comments. A comment records its author (`user` or `agent`), body and timestamp.
 
 ### Canvas UI
 
 - **Header.** The canvas title, the repository path and a reload button.
 - **Layout.** Two columns: the stack on the left and the open commit on the right. Under 760px wide, which is common in the canvas area, the stack sits above the commit instead.
-- **Stack list.** The header shows three labels: the current branch, its remote copy when there is one (with ahead and behind counts, so it's clear what hasn't been pushed yet), and the base, for example `feature/foo · origin/feature/foo ↑2 → origin/main · 4 ahead`. Below it, one row per commit, newest first: title, short hash, `PS n`, unresolved count, and the missing-Change-Id marker where it applies.
+- **Stack list.** The header shows three labels: the current branch, its remote copy when there is one (with ahead and behind counts, so it's clear what hasn't been pushed yet), and the base, for example `feature/foo · origin/feature/foo ↑2 → origin/main · 4 ahead`. Below it, one row per commit, newest first: title, short hash, `PS n`, unresolved count, and the missing-Change-Id or duplicate marker where it applies.
 - **Commit view.** It shows a compare bar, the commit message, then each changed file.
   - The compare bar reads "Compare [Parent ▾] with [Patchset n ▾]". The base can be Parent or any earlier patchset, and the shown patchset can be any patchset. Gerrit compares trees, so patchset m against patchset n is `git diff <psm> <psn>`, and parent against patchset n is `git diff <psn>^ <psn>`.
-  - The commit message renders as the numbered lines of the full message, Change-Id included, under the `/COMMIT_MSG` path. Against an earlier patchset it shows as a diff of the two messages.
+  - The commit message renders as the numbered lines of the full message, trailers included, under the `/COMMIT_MSG` path. Against an earlier patchset it shows as a diff of the two messages.
   - Diffs are unified tables with old and new line numbers, built from `git diff --unified=3` parsed on the server. A "Full file" button in each modified file's header shows that whole file; the server expands only the files asked for. Binary files and renames show as one line.
   - Clicking a line number opens an inline editor. Threads show under their line, with Reply, Done (reply "Done" and resolve), Resolve or Reopen, and Edit and Discard while the latest comment is still a draft. A thread belongs to one side of one patchset. Threads that the current comparison can't place on a line, such as those on an earlier patchset, are listed above the files with their patchset, path, line and quoted text, so none get lost. Porting them onto the new lines, as Gerrit does, is left for later.
 - **Send to agent.** A button in the stack header. It calls `session.send`, asking the agent to address the unresolved threads with the review skill. The user's comments are saved as drafts, which they can edit or discard and the agent can't see. The button publishes them, then sends the prompt if any thread is unresolved.
@@ -100,13 +105,13 @@ A thread records: id, Change-Id, patchset, path (or `/COMMIT_MSG` for the messag
 ### Agent access
 
 Native tools, registered with `joinSession({ tools })`, so the agent can use them while the canvas is closed:
-- `review_get_stack`: branch labels and the commits with their SHA, title, Change-Id, latest patchset and unresolved count.
-- `review_list_threads`: unresolved threads (or all of them, on request). Each comes with its Change-Id, the commit's current SHA, its patchset, path, line, the quoted line, and the conversation.
+- `review_get_stack`: branch labels, the key scheme (`keys`), and the commits with their SHA, title, Change-Id, change key, latest patchset and unresolved count.
+- `review_list_threads`: unresolved threads (or all of them, on request). Each comes with its change key, the commit's current SHA, its patchset, path, line, the quoted line, and the conversation.
 - `review_reply`: add an agent comment to a thread, and optionally resolve it.
 
-The canvas gets matching actions only where they help the agent drive an open view: `open_commit` (by Change-Id or SHA) and `refresh`, which reloads the stack and records patchsets.
+The canvas gets matching actions only where they help the agent drive an open view: `open_commit` (by change key or SHA) and `refresh`, which reloads the stack and records patchsets.
 
-The skill, `skills/git-commit-review/SKILL.md`, is listed in the plugin manifest. It covers the Change-Id rules and the loop: list threads, fix by amending or rebasing the right commit, reply on every thread, resolve only what was fixed, and argue in a reply rather than resolving when the agent disagrees.
+The skill, `skills/git-commit-review/SKILL.md`, is listed in the plugin manifest. It covers how to keep a commit's identity under each scheme and the loop: list threads, fix by amending or rebasing the right commit, reply on every thread, resolve only what was fixed, and argue in a reply rather than resolving when the agent disagrees.
 
 ### Base branch detection
 
@@ -121,7 +126,7 @@ With no base at all, or with `:root` chosen, the stack reaches down to the root 
 ### Testing
 
 Node's built-in runner (`node --test`), as upstream does, with the tests next to the source files. The user asked for VS Code test frameworks. That ask no longer applies, because nothing runs inside VS Code here.
-- Git module tests on temporary git repositories: Change-Id parsing, stack building, recording patchsets on amend and rebase, refs surviving `git gc --prune=now`, no new patchset when nothing changed, diff parsing and compare ranges.
+- Git module tests on temporary git repositories: Change-Id parsing, key schemes and their detection, stack building, recording patchsets on amend and rebase, refs surviving `git gc --prune=now`, no new patchset when nothing changed, diff parsing and compare ranges.
 - Store tests: create, reply, resolve, format validation, rejecting corrupt files, atomic writes, repo-key sharing across worktrees.
 - Server tests: the endpoints require the token and validate input, and closing the canvas doesn't wait for open connections.
 - Tool handler tests, calling the handlers directly.

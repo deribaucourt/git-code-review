@@ -7,7 +7,7 @@ import { startServer, stopServer } from "../extensions/commit-review/server.mjs"
 
 test("review a commit in the canvas and see the agent answer", async (t) => {
     useCopilotHome(t);
-    const repo = createRepo(t);
+    const repo = createRepo(t, { changeIds: true });
     repo.git("switch", "-q", "-c", "topic");
     const tail = Array.from({ length: 10 }, (_, index) => `line ${index + 2}\n`).join("");
     repo.commit(`Add greeting\n\nChange-Id: ${changeId(1)}`, { "hello.txt": `hello\n${tail}` });

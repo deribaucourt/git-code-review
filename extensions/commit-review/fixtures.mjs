@@ -19,7 +19,8 @@ export function changeId(n) {
 }
 
 // A throwaway repository on main with one base commit, removed when the test ends.
-export function createRepo(t) {
+// With changeIds, the base commit's AGENTS.md asks for Change-Id trailers, so review follows changes by Change-Id.
+export function createRepo(t, { changeIds = false } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "commit-review-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const git = (...args) => execFileSync("git", args, { cwd: dir, env: gitEnv, encoding: "utf8" }).trimEnd();
@@ -36,7 +37,7 @@ export function createRepo(t) {
         return git("rev-parse", "HEAD");
     };
     git("init", "-q", "-b", "main");
-    commit("Base", { "README.md": "base\n" });
+    commit("Base", { "README.md": "base\n", ...(changeIds && { "AGENTS.md": "End every commit message with a Change-Id trailer.\n" }) });
     return { dir, git, write, commit };
 }
 

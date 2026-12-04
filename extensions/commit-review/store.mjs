@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const FORMAT = "commit-review";
-const VERSION = 1;
+const VERSION = 2;
 const queues = new Map();
 
 export function storePath(key) {
@@ -27,10 +27,23 @@ export async function readStore(key) {
     } catch {
         data = null;
     }
+    if (data?.format === FORMAT && data.version === 1) upgradeFromVersion1(data);
     if (data?.format !== FORMAT || data.version !== VERSION || !data.branches || typeof data.branches !== "object") {
         throw new Error(`Review data at ${path} is unreadable or from another version; it was left untouched.`);
     }
     return data;
+}
+
+// Version 1 tied threads to a Change-Id, or to a SHA for commits without one. Both now live in `change`.
+function upgradeFromVersion1(data) {
+    for (const branch of Object.values(data.branches || {})) {
+        for (const thread of branch.threads || []) {
+            thread.change = thread.changeId || thread.commit;
+            delete thread.changeId;
+            delete thread.commit;
+        }
+    }
+    data.version = 2;
 }
 
 // Runs tasks sharing a key one after another, whatever their outcome.

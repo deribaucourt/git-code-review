@@ -8,6 +8,8 @@ import {
     fileLine,
     git,
     isChangeId,
+    isChangeKey,
+    keySchemeFor,
     listStack,
     parentRevision,
     patchFingerprint,
@@ -67,7 +69,8 @@ async function syncStack(cwd, { enable = false, recordOnly = false } = {}) {
         entry = await updateStore(context.key, (data) => (data.branches[context.branch] ??= { base: null, threads: [] }));
     }
     const refs = await resolveBranchRefs(context.root, context.branch, entry?.base);
-    const stack = await listStack(context.root, refs.base?.ref);
+    const scheme = await keySchemeFor(context.root, refs.base?.ref);
+    const stack = await listStack(context.root, refs.base?.ref, scheme);
     const patchsets = entry
         ? await serialized(`record:${context.key}`, async () => {
             const current = await readPatchsets(context.root, context.branch);
@@ -75,7 +78,7 @@ async function syncStack(cwd, { enable = false, recordOnly = false } = {}) {
             return current;
         })
         : new Map();
-    return { context, entry, refs, stack, patchsets };
+    return { context, entry, refs, scheme, stack, patchsets };
 }
 
 // Coalesces bursts of agent tool calls into one recording pass per working directory.
@@ -89,25 +92,22 @@ export function scheduleRecord(cwd) {
     return scheduledRecords.get(cwd);
 }
 
-const usableId = (commit) => (commit.duplicate ? null : commit.changeId);
+// Threads follow a commit by its change key. An untracked commit can only hold threads by
+// its SHA, and they lose the commit as soon as it is rewritten.
+const commitKey = (commit) => commit.change || commit.sha;
 
-// Threads follow a change by its Change-Id. A commit without a usable one can only hold
-// threads by its SHA, and they lose the commit as soon as it is rewritten.
-const threadKey = (thread) => thread.changeId || thread.commit;
-const commitKey = (commit) => usableId(commit) || commit.sha;
-
-function latestPatchset(patchsets, commit) {
-    return usableId(commit) ? patchsets.get(commit.changeId)?.at(-1)?.number ?? null : null;
+function latestPatchset(patchsets, change) {
+    return change ? patchsets.get(change)?.at(-1)?.number ?? null : null;
 }
 
 export async function getStack(cwd, { enable = false } = {}) {
-    const { context, entry, refs, stack, patchsets } = await syncStack(cwd, { enable });
+    const { context, entry, refs, scheme, stack, patchsets } = await syncStack(cwd, { enable });
     const counts = { unresolved: new Map(), resolved: new Map() };
     let drafts = 0;
     for (const thread of entry?.threads || []) {
         drafts += thread.comments.filter((comment) => comment.draft).length;
         const map = thread.resolved ? counts.resolved : counts.unresolved;
-        map.set(threadKey(thread), (map.get(threadKey(thread)) || 0) + 1);
+        map.set(thread.change, (map.get(thread.change) || 0) + 1);
     }
     return {
         enabled: Boolean(entry),
@@ -116,14 +116,16 @@ export async function getStack(cwd, { enable = false } = {}) {
         base: refs.base,
         baseChoice: entry?.base ?? null,
         remote: refs.remote,
+        keys: scheme.name,
         drafts,
         commits: stack.map((commit) => ({
             sha: commit.sha,
             shortSha: commit.shortSha,
             subject: commit.subject,
             changeId: commit.changeId,
+            change: commit.change,
             duplicate: commit.duplicate,
-            patchset: latestPatchset(patchsets, commit),
+            patchset: latestPatchset(patchsets, commit.change),
             unresolved: counts.unresolved.get(commitKey(commit)) || 0,
             resolved: counts.resolved.get(commitKey(commit)) || 0,
         })),
@@ -140,15 +142,13 @@ async function diffWithFullFiles(root, from, to, fullFiles) {
     return files.map((file) => fullByPath.get(file.path) || file);
 }
 
-export async function getChange(cwd, { changeId, sha, base = "parent", patchset, fullFiles = [] } = {}) {
-    check(isChangeId(changeId) || (typeof sha === "string" && /^[0-9a-f]{7,40}$/i.test(sha)), "Give a Change-Id or a commit SHA.");
+export async function getChange(cwd, { change, sha, base = "parent", patchset, fullFiles = [] } = {}) {
+    check(isChangeKey(change) || (typeof sha === "string" && /^[0-9a-f]{7,40}$/i.test(sha)), "Give a change key or a commit SHA.");
     check(Array.isArray(fullFiles) && fullFiles.every((path) => typeof path === "string" && path && path.length <= 4096),
         "fullFiles must be a list of paths.");
     const { context, entry, stack, patchsets } = await syncStack(cwd, { enable: true });
-    const commit = stack.find((candidate) => changeId
-        ? candidate.changeId === changeId && !candidate.duplicate
-        : candidate.sha.startsWith(sha.toLowerCase()));
-    const id = changeId || (commit && usableId(commit)) || null;
+    const commit = stack.find((candidate) => change ? candidate.change === change : candidate.sha.startsWith(sha.toLowerCase()));
+    const id = change || commit?.change || null;
     const recorded = id ? patchsets.get(id) : null;
     check(recorded?.length || commit, "That change is not in the review stack.");
     const revisions = recorded?.length ? recorded : [{ number: null, sha: commit.sha }];
@@ -170,7 +170,9 @@ export async function getChange(cwd, { changeId, sha, base = "parent", patchset,
         hunks: [{ header: "", rows: diffLines(baseMessage, message) }],
     };
     return {
-        changeId: id,
+        change: id,
+        // Under the Change-Id scheme, a key that is a Change-Id is the commit's trailer.
+        changeId: isChangeId(id) ? id : null,
         sha: shown.sha,
         subject: message.split("\n")[0],
         inStack: Boolean(commit),
@@ -186,21 +188,21 @@ export async function getChange(cwd, { changeId, sha, base = "parent", patchset,
             left: baseRevision ? { patchset: baseRevision.number, side: "b" } : { patchset: shown.number, side: "a" },
         },
         files: [messageFile, ...files],
-        threads: entry.threads.filter((thread) => threadKey(thread) === (id || shown.sha)),
+        threads: entry.threads.filter((thread) => thread.change === (id || shown.sha)),
     };
 }
 
-export async function addThread(cwd, { changeId, sha, patchset, side, path, line, body }) {
-    check(isChangeId(changeId) || (typeof sha === "string" && /^[0-9a-f]{40,64}$/.test(sha)), "Give a Change-Id or a full commit SHA.");
+export async function addThread(cwd, { change, sha, patchset, side, path, line, body }) {
+    check(isChangeKey(change) || (typeof sha === "string" && /^[0-9a-f]{40,64}$/.test(sha)), "Give a change key or a full commit SHA.");
     check(side === "a" || side === "b", "Side must be \"a\" or \"b\".");
     check(typeof path === "string" && path && path.length <= 4096, "A file path is required.");
     check(Number.isInteger(line) && line > 0, "Line must be a positive integer.");
     const text = cleanBody(body);
     const { context, stack, patchsets } = await syncStack(cwd, { enable: true });
-    const revision = isChangeId(changeId)
-        ? patchsets.get(changeId)?.find((candidate) => candidate.number === patchset)
-        : stack.some((commit) => commit.sha === sha && !usableId(commit)) && { number: null, sha };
-    check(revision, isChangeId(changeId) ? "That patchset does not exist." : "That commit is not in the review stack without a Change-Id.");
+    const revision = change
+        ? patchsets.get(change)?.find((candidate) => candidate.number === patchset)
+        : stack.some((commit) => commit.sha === sha && !commit.change) && { number: null, sha };
+    check(revision, change ? "That patchset does not exist." : "That commit is not an untracked commit of the review stack.");
     const rev = side === "a" ? await parentRevision(context.root, revision.sha) : revision.sha;
     const lineText = path === COMMIT_MSG
         ? side === "b" ? (await commitMessage(context.root, rev)).split("\n")[line - 1] ?? null : null
@@ -209,8 +211,7 @@ export async function addThread(cwd, { changeId, sha, patchset, side, path, line
 
     const thread = {
         id: randomUUID(),
-        changeId: isChangeId(changeId) ? changeId : null,
-        ...(!isChangeId(changeId) && { commit: sha }),
+        change: change || sha,
         patchset: revision.number,
         side,
         path,
@@ -292,16 +293,17 @@ export async function publishDrafts(cwd) {
 }
 
 export async function listThreads(cwd, { includeResolved = false } = {}) {
-    const { context, entry, stack, patchsets } = await syncStack(cwd, { enable: true });
+    const { context, entry, scheme, stack, patchsets } = await syncStack(cwd, { enable: true });
     return {
         branch: context.branch,
+        keys: scheme.name,
         threads: entry.threads.map(agentView).filter((thread) => thread && (includeResolved || !thread.resolved)).map((thread) => {
-            const commit = stack.find((candidate) => commitKey(candidate) === threadKey(thread));
+            const commit = stack.find((candidate) => commitKey(candidate) === thread.change);
             return {
                 ...thread,
                 currentSha: commit?.sha ?? null,
                 currentSubject: commit?.subject ?? null,
-                latestPatchset: thread.changeId ? patchsets.get(thread.changeId)?.at(-1)?.number ?? null : null,
+                latestPatchset: latestPatchset(patchsets, thread.change),
             };
         }),
     };
@@ -323,5 +325,5 @@ export async function setBase(cwd, ref) {
 export function buildAddressCommentsPrompt(branch, unresolved) {
     return `The user published review comments on the commits of branch ${JSON.stringify(branch)} in the Commit Review canvas (${unresolved} unresolved).
 
-Use the git-commit-review skill. Call review_list_threads, rework the commits the threads point at (amend, fixup or interactive rebase, keeping every Change-Id trailer), then answer every thread with review_reply. Resolve a thread only when you made the requested change; if you disagree, explain why and leave it open.`;
+Use the git-commit-review skill. Call review_list_threads, rework the commits the threads point at with amend, fixup or interactive rebase, so each one stays the same change (the skill explains how), then answer every thread with review_reply. Resolve a thread only when you made the requested change; if you disagree, explain why and leave it open.`;
 }

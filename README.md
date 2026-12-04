@@ -4,13 +4,14 @@ Gerrit-style review of an agent's commits, inside the VS Code Agents window or
 the Copilot CLI. You comment on lines of a commit's code or message, the agent
 reworks that commit and answers each thread, and you compare the new patchset
 with the one you commented on. Commits keep their identity across rewrites
-through a `Change-Id` trailer.
+through their `Change-Id` trailer in projects that use them, or their title
+otherwise.
 
 It's a Copilot plugin with two parts:
 
 - the **Commit Review** canvas, with agent tools to list and answer threads
   ([extensions/commit-review](extensions/commit-review/README.md)),
-- the `git-commit-review` skill, which teaches the agent the Change-Id rules
+- the `git-commit-review` skill, which teaches the agent to keep each commit's identity
   ([skills/git-commit-review](skills/git-commit-review/SKILL.md)).
 
 [docs/design.md](docs/design.md) explains the choices behind patchsets, thread

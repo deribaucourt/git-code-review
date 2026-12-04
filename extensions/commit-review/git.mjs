@@ -6,7 +6,11 @@ import { promisify } from "node:util";
 export const COMMIT_MSG = "/COMMIT_MSG";
 export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const CHANGE_ID = /^I[0-9a-f]{40}$/;
+// Every key scheme yields a letter and 40 hex digits, so keys are ref-safe and never clash across schemes.
+const CHANGE_KEY = /^[IT][0-9a-f]{40}$/;
 const STACK_LIMIT = 200;
+const HISTORY_SAMPLE = 200;
+const GUIDELINES = ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", ".github/copilot-instructions.md", ".github/instructions/"];
 const LARGE_OUTPUT = 32 * 1024 * 1024;
 // git's %x1f and %x1e: unit and record separators, which can't appear in refs or subjects.
 const UNIT = "\x1f";
@@ -48,25 +52,66 @@ export function isChangeId(value) {
     return typeof value === "string" && CHANGE_ID.test(value);
 }
 
+export function isChangeKey(value) {
+    return typeof value === "string" && CHANGE_KEY.test(value);
+}
+
+// Gerrit uses the last Change-Id footer when there are several.
+const lastChangeId = (trailers) => trailers.split(",").map((value) => value.trim()).filter(isChangeId).at(-1) || null;
+
 export function parseStackRecords(output) {
-    const seen = new Set();
     return output.split(RECORD).map((record) => record.replace(/^[\r\n]+/, "")).filter(Boolean).map((record) => {
         const [sha, shortSha, parents, subject, trailers = ""] = record.split(UNIT);
-        // Gerrit uses the last Change-Id footer when there are several.
-        const changeId = trailers.split(",").map((value) => value.trim()).filter(isChangeId).at(-1) || null;
-        const duplicate = Boolean(changeId) && seen.has(changeId);
-        if (changeId) seen.add(changeId);
-        return { sha, shortSha, parents: parents ? parents.split(" ") : [], subject, changeId, duplicate };
+        return { sha, shortSha, parents: parents ? parents.split(" ") : [], subject, changeId: lastChangeId(trailers) };
+    });
+}
+
+// Key schemes: how a change is followed from one rewrite of its commit to the next.
+// The project's Change-Id trailers, when it uses them.
+export const changeIdKeys = {
+    name: "change-id",
+    // A commit that lacks the trailer is still followed, by its title.
+    keyOf: (commit) => commit.changeId || titleKeys.keyOf(commit),
+};
+
+// Best effort for projects without Change-Ids: rewording a title starts a new change.
+export const titleKeys = {
+    name: "title",
+    keyOf: (commit) => `T${createHash("sha1").update(commit.subject).digest("hex")}`,
+};
+
+// The project uses Change-Ids when they appear in the history under the stack or in its agent and contributor guidelines.
+export async function usesChangeIds(root, base) {
+    const [history, guidelines] = await Promise.all([
+        git(root, ["log", `--max-count=${HISTORY_SAMPLE}`, "--format=%(trailers:key=Change-Id,valueonly,separator=%x2c)", base || "HEAD", "--"],
+            { allowFailure: true }),
+        git(root, ["grep", "--quiet", "--untracked", "--ignore-case", "--fixed-strings", "change-id", "--", ...GUIDELINES], { allowFailure: true }),
+    ]);
+    return history.stdout.split(/[\s,]+/).some(isChangeId) || !guidelines.error;
+}
+
+export async function keySchemeFor(root, base) {
+    return (await usesChangeIds(root, base)) ? changeIdKeys : titleKeys;
+}
+
+// Gives each commit its change key. A key seen on a newer commit leaves the older one untracked, with change null.
+export function keyStack(stack, scheme) {
+    const seen = new Set();
+    return stack.map((commit) => {
+        const key = scheme.keyOf(commit);
+        const duplicate = seen.has(key);
+        seen.add(key);
+        return { ...commit, change: duplicate ? null : key, duplicate };
     });
 }
 
 // Without a base the stack reaches down to the root commit, capped like any other stack.
-export async function listStack(root, base) {
+export async function listStack(root, base, scheme) {
     const format = ["%H", "%h", "%P", "%s", "%(trailers:key=Change-Id,valueonly,separator=%x2c)"].join("%x1f") + "%x1e";
     const { stdout } = await git(root, [
         "log", "--topo-order", `--max-count=${STACK_LIMIT}`, `--format=${format}`, "HEAD", ...(base ? ["--not", base] : []), "--",
     ]);
-    return parseStackRecords(stdout);
+    return keyStack(parseStackRecords(stdout), scheme);
 }
 
 async function countDivergence(root, ref) {
@@ -135,8 +180,8 @@ export async function resolveBranchRefs(root, branch, chosenBase) {
     };
 }
 
-export function patchsetRef(branch, changeId, number) {
-    return `refs/review/${branch}/${changeId}/${number}`;
+export function patchsetRef(branch, change, number) {
+    return `refs/review/${branch}/${change}/${number}`;
 }
 
 export function parsePatchsetRefs(output, branch) {
@@ -145,7 +190,7 @@ export function parsePatchsetRefs(output, branch) {
     for (const line of output.split(/\r?\n/).filter(Boolean)) {
         const [ref, sha] = line.split(UNIT);
         // The anchored match skips refs of branches nested under this one (feature vs feature/sub).
-        const match = ref.startsWith(prefix) && ref.slice(prefix.length).match(/^(I[0-9a-f]{40})\/(\d+)$/);
+        const match = ref.startsWith(prefix) && ref.slice(prefix.length).match(/^([IT][0-9a-f]{40})\/(\d+)$/);
         if (!match) continue;
         const list = patchsets.get(match[1]) || [];
         list.push({ number: Number(match[2]), sha });
@@ -164,15 +209,15 @@ export async function readPatchsets(root, branch) {
 export async function recordPatchsets(root, branch, stack, patchsets) {
     let recorded = false;
     for (const commit of stack) {
-        if (!commit.changeId || commit.duplicate) continue;
-        const list = patchsets.get(commit.changeId) || [];
+        if (!commit.change) continue;
+        const list = patchsets.get(commit.change) || [];
         const latest = list.at(-1);
         if (latest?.sha === commit.sha) continue;
         const number = (latest?.number || 0) + 1;
         await git(root, ["update-ref", "-m", "commit-review: record patchset",
-            patchsetRef(branch, commit.changeId, number), commit.sha, ""]);
+            patchsetRef(branch, commit.change, number), commit.sha, ""]);
         list.push({ number, sha: commit.sha });
-        patchsets.set(commit.changeId, list);
+        patchsets.set(commit.change, list);
         recorded = true;
     }
     return recorded;

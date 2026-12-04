@@ -1,7 +1,8 @@
 const COMMIT_MSG = "/COMMIT_MSG";
 const ROOT_BASE = ":root";
 const STATUS_LABELS = { A: "Added", D: "Deleted", R: "Renamed", M: "Modified" };
-const NO_ID_LIMITS = "You can still comment and send it to the agent, but no patchsets get recorded, and its threads lose track of the commit once the agent rewrites it.";
+const UNTRACKED_LIMITS = "You can still comment and send it to the agent, but no patchsets get recorded, and its threads lose track of the commit once the agent rewrites it.";
+const TITLE_KEYS = "This project doesn't use Change-Ids, so patchsets follow each commit's title. Rewording a title starts a new change.";
 
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
@@ -60,10 +61,17 @@ export function createReview({ root, post, showToast, onStack }) {
     }
   }
 
+  const duplicateBadge = (key) => el("span", {
+    className: "badge warning",
+    text: `Duplicate ${key}`,
+    title: `A newer commit on the branch has the same ${key}, so this one isn't tracked. ${UNTRACKED_LIMITS}`,
+  });
+  const selectionOf = (commit) => (commit.change ? { change: commit.change } : { sha: commit.sha });
+
   function isSelected(commit) {
     if (!state.selection) return false;
-    return state.selection.changeId
-      ? commit.changeId === state.selection.changeId && !commit.duplicate
+    return state.selection.change
+      ? commit.change === state.selection.change
       : commit.sha.startsWith(state.selection.sha);
   }
 
@@ -77,6 +85,7 @@ export function createReview({ root, post, showToast, onStack }) {
       el("span", { className: "review-arrow", text: "onto", "aria-hidden": "true" }),
       el("span", { className: "ref-label base", text: stack.base ? stack.base.ref : "root", title: stack.base ? "Base branch" : stack.baseChoice === ROOT_BASE ? "The whole history down to the root commit" : "No base branch found, so the whole history is shown" }),
       stack.base && el("span", { className: "review-arrow", text: divergence(stack.base) }),
+      stack.keys === "title" && el("span", { className: "badge", text: "Tracked by title", title: TITLE_KEYS }),
     ]);
 
     const baseSelect = el("select", { "aria-label": "Base branch", onchange: (event) => run(async () => {
@@ -116,7 +125,7 @@ export function createReview({ root, post, showToast, onStack }) {
         className: `review-commit${isSelected(commit) ? " selected" : ""}`,
         "aria-current": isSelected(commit) ? "true" : null,
         onclick: () => {
-          select(commit.changeId && !commit.duplicate ? { changeId: commit.changeId } : { sha: commit.sha });
+          select(selectionOf(commit));
           renderStack();
           loadChange();
         },
@@ -127,8 +136,12 @@ export function createReview({ root, post, showToast, onStack }) {
           commit.patchset && el("span", { text: `PS ${commit.patchset}` }),
           commit.unresolved > 0 && el("span", { className: "badge open", text: `${commit.unresolved} open` }),
           commit.resolved > 0 && el("span", { className: "badge closed", text: `${commit.resolved} closed` }),
-          !commit.changeId && el("span", { className: "badge warning", text: "No Change-Id", title: `This commit has no Change-Id trailer. ${NO_ID_LIMITS}` }),
-          commit.duplicate && el("span", { className: "badge warning", text: "Duplicate Change-Id", title: `Another commit on the branch has the same Change-Id. ${NO_ID_LIMITS}` }),
+          stack.keys === "change-id" && !commit.changeId && el("span", {
+            className: "badge warning",
+            text: "No Change-Id",
+            title: "This commit has no Change-Id trailer, so its patchsets follow its title instead. Rewording the title starts a new change.",
+          }),
+          commit.duplicate && duplicateBadge(stack.keys === "change-id" && commit.changeId ? "Change-Id" : "title"),
         ]),
       ]),
     ]));
@@ -279,7 +292,7 @@ export function createReview({ root, post, showToast, onStack }) {
       const nodes = threads.map(renderThread);
       if (state.composer === `new:${key}`) {
         nodes.push(composer(`new:${key}`, "Leave a comment", (body) => post("/api/thread", {
-          changeId: change.changeId ?? undefined, sha: change.changeId ? undefined : change.sha, patchset: anchor.patchset, side: anchor.side, path, line, body,
+          change: change.change ?? undefined, sha: change.change ? undefined : change.sha, patchset: anchor.patchset, side: anchor.side, path, line, body,
         }).then(reload)));
       }
       return nodes.length ? [el("tr", { className: "review-thread-row" }, [el("td", { colspan: "4" }, nodes)])] : [];
@@ -373,7 +386,7 @@ export function createReview({ root, post, showToast, onStack }) {
           change.changeId && el("code", { text: change.changeId, title: "Change-Id" }),
           !change.inStack && el("span", { className: "badge warning", text: "No longer in the branch" }),
         ]),
-        !change.changeId && el("p", { className: "review-notice", text: `This commit has no usable Change-Id. ${NO_ID_LIMITS}` }),
+        !change.change && el("p", { className: "review-notice", text: `A newer commit on the branch is the same change, so this one isn't tracked. ${UNTRACKED_LIMITS}` }),
         compareBar(change),
       ]),
       elsewhere.length > 0 && el("section", { className: "review-elsewhere" }, [
@@ -426,7 +439,7 @@ export function createReview({ root, post, showToast, onStack }) {
     onStack(stack);
     if (!state.selection && stack.commits.length) {
       const first = stack.commits.find((commit) => commit.unresolved) || stack.commits[0];
-      state.selection = first.changeId && !first.duplicate ? { changeId: first.changeId } : { sha: first.sha };
+      state.selection = selectionOf(first);
     }
     renderStack();
     await loadChange();

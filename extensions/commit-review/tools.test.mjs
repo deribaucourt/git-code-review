@@ -6,7 +6,7 @@ import { createReviewTools } from "./tools.mjs";
 
 test("agent tools read the stack and answer the user's threads", async (t) => {
     useCopilotHome(t);
-    const repo = createRepo(t);
+    const repo = createRepo(t, { changeIds: true });
     repo.git("switch", "-q", "-c", "topic");
     repo.commit(`Add file\n\nChange-Id: ${changeId(7)}`, { "file.txt": "content\n" });
     const tools = Object.fromEntries(createReviewTools(() => repo.dir).map((tool) => [tool.name, tool]));
@@ -16,7 +16,7 @@ test("agent tools read the stack and answer the user's threads", async (t) => {
     assert.deepEqual(stack.commits.map((commit) => [commit.changeId, commit.patchset]), [[changeId(7), 1]]);
 
     const thread = await addThread(repo.dir, {
-        changeId: changeId(7), patchset: 1, side: "b", path: "file.txt", line: 1, body: "Why?",
+        change: changeId(7), patchset: 1, side: "b", path: "file.txt", line: 1, body: "Why?",
     });
     await publishDrafts(repo.dir);
     const listed = JSON.parse(await tools.review_list_threads.handler({}));

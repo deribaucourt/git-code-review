@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import test from "node:test";
 import { changeId, createRepo, useCopilotHome } from "./fixtures.mjs";
-import { COMMIT_MSG, repoContext, ROOT_BASE } from "./git.mjs";
+import { COMMIT_MSG, repoContext, ROOT_BASE, titleKeys } from "./git.mjs";
 import {
     addThread,
     buildAddressCommentsPrompt,
@@ -18,14 +18,17 @@ import {
     setBase,
 } from "./service.mjs";
 
+// A topic branch on a project that uses Change-Ids, whose last commit lacks one.
 function topicRepo(t) {
     useCopilotHome(t);
-    const repo = createRepo(t);
+    const repo = createRepo(t, { changeIds: true });
     repo.git("switch", "-q", "-c", "topic");
     repo.commit(`Add greeting\n\nChange-Id: ${changeId(1)}`, { "hello.txt": "hello\nworld\n" });
-    repo.commit("Untracked change", { "misc.txt": "misc\n" });
+    repo.commit("Add misc", { "misc.txt": "misc\n" });
     return repo;
 }
+
+const titleKey = (subject) => titleKeys.keyOf({ subject });
 
 const reviewRefs = (repo) => repo.git("for-each-ref", "--format=%(refname)", "refs/review/");
 
@@ -40,11 +43,12 @@ test("records nothing until review is enabled for the branch", async (t) => {
 
     const after = await getStack(repo.dir, { enable: true });
     assert.equal(after.enabled, true);
-    assert.deepEqual(after.commits.map(({ subject, changeId: id, patchset }) => ({ subject, id, patchset })), [
-        { subject: "Untracked change", id: null, patchset: null },
-        { subject: "Add greeting", id: changeId(1), patchset: 1 },
+    assert.equal(after.keys, "change-id");
+    assert.deepEqual(after.commits.map(({ subject, change, patchset }) => ({ subject, change, patchset })), [
+        { subject: "Add misc", change: titleKey("Add misc"), patchset: 1 },
+        { subject: "Add greeting", change: changeId(1), patchset: 1 },
     ]);
-    assert.equal(reviewRefs(repo), `refs/review/topic/${changeId(1)}/1`);
+    assert.equal(reviewRefs(repo), `refs/review/topic/${changeId(1)}/1\nrefs/review/topic/${titleKey("Add misc")}/1`);
 });
 
 test("reviews the whole history down to the root commit when no base branch exists", async (t) => {
@@ -67,15 +71,15 @@ test("runs the Gerrit loop: comment, amend, reply, resolve and compare patchsets
     t.after(() => reviewEvents.off("change", onChange));
 
     const onCode = await addThread(repo.dir, {
-        changeId: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 2, body: "Say everyone",
+        change: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 2, body: "Say everyone",
     });
     const onMessage = await addThread(repo.dir, {
-        changeId: changeId(1), patchset: 1, side: "b", path: COMMIT_MSG, line: 1, body: "Use the imperative",
+        change: changeId(1), patchset: 1, side: "b", path: COMMIT_MSG, line: 1, body: "Use the imperative",
     });
     assert.equal(onCode.lineText, "world");
     assert.equal(onMessage.lineText, "Add greeting");
     await assert.rejects(addThread(repo.dir, {
-        changeId: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 99, body: "x",
+        change: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 99, body: "x",
     }), /does not exist/);
     assert.equal((await getStack(repo.dir)).commits[1].unresolved, 2);
 
@@ -100,7 +104,7 @@ test("runs the Gerrit loop: comment, amend, reply, resolve and compare patchsets
     assert.equal((await listThreads(repo.dir)).threads.length, 1);
     assert.deepEqual((({ unresolved, resolved }) => ({ unresolved, resolved }))((await getStack(repo.dir)).commits[1]), { unresolved: 1, resolved: 1 });
 
-    const change = await getChange(repo.dir, { changeId: changeId(1), base: 1 });
+    const change = await getChange(repo.dir, { change: changeId(1), base: 1 });
     assert.equal(change.shown, 2);
     assert.deepEqual(change.anchors, { right: { patchset: 2, side: "b" }, left: { patchset: 1, side: "b" } });
     assert.deepEqual(change.patchsets.map((ps) => ps.number), [1, 2]);
@@ -118,7 +122,7 @@ test("runs the Gerrit loop: comment, amend, reply, resolve and compare patchsets
 test("drafts stay editable and hidden from the agent until published", async (t) => {
     const repo = topicRepo(t);
     const thread = await addThread(repo.dir, {
-        changeId: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 1, body: "Typo",
+        change: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 1, body: "Typo",
     });
     const [draft] = thread.comments;
     assert.equal(draft.draft, true);
@@ -136,10 +140,10 @@ test("drafts stay editable and hidden from the agent until published", async (t)
     assert.equal((await listThreads(repo.dir)).threads[0].comments.length, 1);
 
     const lone = await addThread(repo.dir, {
-        changeId: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 2, body: "Never mind",
+        change: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 2, body: "Never mind",
     });
     await discardComment(repo.dir, { threadId: lone.id, commentId: lone.comments[0].id });
-    assert.equal((await getChange(repo.dir, { changeId: changeId(1) })).threads.length, 1);
+    assert.equal((await getChange(repo.dir, { change: changeId(1) })).threads.length, 1);
 });
 
 test("full context applies only to the requested files", async (t) => {
@@ -152,31 +156,55 @@ test("full context applies only to the requested files", async (t) => {
         "hello.txt": "HELLO\nworld\n1\n2\n3\n4\n5\n6\n7\n8\nEND\n",
         "misc.txt": "MISC\n1\n2\n3\n4\n5\n6\n7\n8\nEND\n",
     });
-    const change = await getChange(repo.dir, { changeId: changeId(3), fullFiles: ["misc.txt"] });
+    const change = await getChange(repo.dir, { change: changeId(3), fullFiles: ["misc.txt"] });
     const hunks = Object.fromEntries(change.files.map((file) => [file.path, file.hunks.length]));
     assert.deepEqual(hunks, { [COMMIT_MSG]: 1, "hello.txt": 2, "misc.txt": 1 });
-    await assert.rejects(getChange(repo.dir, { changeId: changeId(3), fullFiles: "misc.txt" }), /fullFiles/);
+    await assert.rejects(getChange(repo.dir, { change: changeId(3), fullFiles: "misc.txt" }), /fullFiles/);
 });
 
-test("commits without a Change-Id take comments by SHA until they are rewritten", async (t) => {
-    const repo = topicRepo(t);
-    const sha = repo.git("rev-parse", "HEAD");
-    const change = await getChange(repo.dir, { sha });
-    assert.equal(change.changeId, null);
-    assert.deepEqual(change.anchors.right, { patchset: null, side: "b" });
-    assert.deepEqual(change.patchsets, [{ number: null, sha, rebaseOnly: false }]);
+test("without Change-Ids in the project, changes are followed by title", async (t) => {
+    useCopilotHome(t);
+    const repo = createRepo(t);
+    repo.git("switch", "-q", "-c", "topic");
+    repo.commit(`Add greeting\n\nChange-Id: ${changeId(1)}`, { "hello.txt": "hello\n" });
+    const stack = await getStack(repo.dir, { enable: true });
+    assert.equal(stack.keys, "title");
+    assert.equal(stack.commits[0].change, titleKey("Add greeting"));
 
-    const thread = await addThread(repo.dir, { sha, patchset: null, side: "b", path: COMMIT_MSG, line: 1, body: "Reword" });
-    assert.deepEqual([thread.changeId, thread.commit, thread.lineText], [null, sha, repo.git("log", "-1", "--format=%s")]);
-    assert.equal((await getChange(repo.dir, { sha })).threads.length, 1);
-    assert.equal((await getStack(repo.dir)).commits.find((commit) => commit.sha === sha).unresolved, 1);
-    await assert.rejects(addThread(repo.dir, { sha: repo.git("rev-parse", "main"), side: "b", path: COMMIT_MSG, line: 1, body: "x" }),
-        /not in the review stack/);
-
+    const thread = await addThread(repo.dir, {
+        change: titleKey("Add greeting"), patchset: 1, side: "b", path: "hello.txt", line: 1, body: "Say hi",
+    });
     await publishDrafts(repo.dir);
-    repo.git("commit", "-q", "--amend", "-m", "Reworded");
-    const [listed] = (await listThreads(repo.dir)).threads;
-    assert.deepEqual([listed.commit, listed.currentSha], [sha, null]);
+    repo.commit("Add greeting\n\nNew body", { "hello.txt": "hi\n" }, "--amend");
+    await scheduleRecord(repo.dir);
+    let [listed] = (await listThreads(repo.dir)).threads;
+    assert.deepEqual([listed.id, listed.latestPatchset, listed.currentSha], [thread.id, 2, repo.git("rev-parse", "HEAD")]);
+
+    repo.git("commit", "-q", "--amend", "-m", "Greet the reader");
+    [listed] = (await listThreads(repo.dir)).threads;
+    assert.equal(listed.currentSha, null);
+});
+
+test("an older commit with the same key isn't tracked and takes comments by SHA", async (t) => {
+    useCopilotHome(t);
+    const repo = createRepo(t);
+    repo.git("switch", "-q", "-c", "topic");
+    const older = repo.commit("Fix typo", { "a.txt": "a\n" });
+    repo.commit("Fix typo", { "b.txt": "b\n" });
+    const stack = await getStack(repo.dir, { enable: true });
+    assert.deepEqual(stack.commits.map(({ change, duplicate, patchset }) => [change, duplicate, patchset]), [
+        [titleKey("Fix typo"), false, 1],
+        [null, true, null],
+    ]);
+    const change = await getChange(repo.dir, { sha: older });
+    assert.deepEqual([change.change, change.anchors.right], [null, { patchset: null, side: "b" }]);
+
+    const thread = await addThread(repo.dir, { sha: older, patchset: null, side: "b", path: "a.txt", line: 1, body: "Why?" });
+    assert.equal(thread.change, older);
+    assert.equal((await getChange(repo.dir, { sha: older })).threads.length, 1);
+    assert.equal((await getStack(repo.dir)).commits[1].unresolved, 1);
+    await assert.rejects(addThread(repo.dir, { sha: repo.git("rev-parse", "main"), side: "b", path: COMMIT_MSG, line: 1, body: "x" }),
+        /not an untracked commit/);
 });
 
 test("worktrees of one repository share their review data", async (t) => {
@@ -211,5 +239,4 @@ test("the hand-off prompt points the agent at the review tools", () => {
     assert.match(prompt, /"topic"/);
     assert.match(prompt, /review_list_threads/);
     assert.match(prompt, /review_reply/);
-    assert.match(prompt, /Change-Id/);
 });

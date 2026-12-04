@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { changeId, createRepo } from "./fixtures.mjs";
 import {
+    changeIdKeys,
     diffLines,
     diffRevisions,
+    keyStack,
     listBranches,
     listStack,
     parsePatchsetRefs,
@@ -13,6 +15,8 @@ import {
     readPatchsets,
     recordPatchsets,
     resolveBranchRefs,
+    titleKeys,
+    usesChangeIds,
 } from "./git.mjs";
 
 test("parses modified, added, deleted, renamed and binary files with line numbers", () => {
@@ -74,18 +78,45 @@ test("diffs commit messages line by line", () => {
     assert.deepEqual(diffLines("", "Only"), [{ type: "add", old: null, new: 1, text: "Only" }]);
 });
 
-test("stack records keep the last Change-Id and flag duplicates", () => {
-    const record = (sha, trailers) => [sha, sha.slice(0, 7), "p", `subject ${sha}`, trailers].join("\x1f") + "\x1e";
+test("keys commits by Change-Id or by title, and leaves older duplicates untracked", () => {
+    const record = (sha, subject, trailers) => [sha, sha.slice(0, 7), "p", subject, trailers].join("\x1f") + "\x1e";
     const stack = parseStackRecords([
-        record("c".repeat(40), `${changeId(1)},${changeId(2)}`),
-        record("b".repeat(40), "Ibad"),
-        record("a".repeat(40), changeId(2)),
+        record("c".repeat(40), "Fix", `${changeId(1)},${changeId(2)}`),
+        record("b".repeat(40), "Fix", "Ibad"),
+        record("a".repeat(40), "Add", changeId(2)),
     ].join("\n"));
-    assert.deepEqual(stack.map(({ changeId: id, duplicate }) => ({ id, duplicate })), [
-        { id: changeId(2), duplicate: false },
-        { id: null, duplicate: false },
-        { id: changeId(2), duplicate: true },
+    assert.deepEqual(stack.map((commit) => commit.changeId), [changeId(2), null, changeId(2)]);
+    const title = (subject) => titleKeys.keyOf({ subject });
+    assert.match(title("Fix"), /^T[0-9a-f]{40}$/);
+    assert.deepEqual(keyStack(stack, changeIdKeys).map(({ change, duplicate }) => [change, duplicate]), [
+        [changeId(2), false],
+        [title("Fix"), false],
+        [null, true],
     ]);
+    assert.deepEqual(keyStack(stack, titleKeys).map(({ change, duplicate }) => [change, duplicate]), [
+        [title("Fix"), false],
+        [null, true],
+        [title("Add"), false],
+    ]);
+});
+
+test("detects Change-Ids in the base history or the agent and contributor guidelines", async (t) => {
+    const repo = createRepo(t);
+    repo.git("switch", "-q", "-c", "topic");
+    repo.commit(`Add one\n\nChange-Id: ${changeId(1)}`, { "one.txt": "1\n" });
+    assert.equal(await usesChangeIds(repo.dir, "main"), false, "the stack's own commits don't count");
+    assert.equal(await usesChangeIds(repo.dir, null), true, "without a base the whole history counts");
+
+    repo.write({ ".github/copilot-instructions.md": "Keep the change-id trailer.\n" });
+    assert.equal(await usesChangeIds(repo.dir, "main"), true);
+    repo.git("rm", "-q", "--cached", ".github/copilot-instructions.md");
+    assert.equal(await usesChangeIds(repo.dir, "main"), true, "untracked guidelines count too");
+    repo.git("clean", "-q", "-f");
+
+    repo.git("switch", "-q", "main");
+    repo.commit(`Old change\n\nChange-Id: ${changeId(2)}`);
+    repo.git("switch", "-q", "topic");
+    assert.equal(await usesChangeIds(repo.dir, "main"), true);
 });
 
 test("patchset refs of nested branch names stay separate", () => {
@@ -94,8 +125,13 @@ test("patchset refs of nested branch names stay separate", () => {
         line(`refs/review/topic/${changeId(1)}/2`, "b"),
         line(`refs/review/topic/${changeId(1)}/1`, "a"),
         line(`refs/review/topic/sub/${changeId(1)}/1`, "x"),
+        line(`refs/review/topic/T${"f".repeat(40)}/1`, "c"),
+        line(`refs/review/topic/Inot-a-key/1`, "d"),
     ].join("\n"), "topic");
-    assert.deepEqual([...patchsets], [[changeId(1), [{ number: 1, sha: "a" }, { number: 2, sha: "b" }]]]);
+    assert.deepEqual([...patchsets], [
+        [changeId(1), [{ number: 1, sha: "a" }, { number: 2, sha: "b" }]],
+        [`T${"f".repeat(40)}`, [{ number: 1, sha: "c" }]],
+    ]);
 });
 
 test("records a new patchset only when a change's commit moves, and keeps it through gc", async (t) => {
@@ -105,7 +141,7 @@ test("records a new patchset only when a change's commit moves, and keeps it thr
     repo.commit(`Add two\n\nChange-Id: ${changeId(2)}`, { "two.txt": "2\n" });
 
     const record = async () => {
-        const stack = await listStack(repo.dir, "main");
+        const stack = await listStack(repo.dir, "main", changeIdKeys);
         const patchsets = await readPatchsets(repo.dir, "topic");
         return { recorded: await recordPatchsets(repo.dir, "topic", stack, patchsets), patchsets };
     };

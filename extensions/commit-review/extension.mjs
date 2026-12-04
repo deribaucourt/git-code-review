@@ -49,25 +49,25 @@ const session = await joinSession({
         createCanvas({
             id: "commit-review",
             displayName: "Commit Review",
-            description: "Review the current branch's commits one by one, Gerrit-style: per-line comment threads on code and commit messages, and patchset comparison across the agent's rewrites, tracked by Change-Id.",
+            description: "Review the current branch's commits one by one, Gerrit-style: per-line comment threads on code and commit messages, and patchset comparison across the agent's rewrites, tracked by Change-Id or commit title.",
             inputSchema: emptySchema,
             actions: [
                 {
                     name: "open_commit",
-                    description: "Show one commit of the current branch, by Change-Id or SHA.",
+                    description: "Show one commit of the current branch, by change key (the `change` field of review_get_stack) or SHA.",
                     inputSchema: {
                         type: "object",
                         additionalProperties: false,
                         properties: {
-                            changeId: { type: "string", pattern: "^I[0-9a-f]{40}$" },
+                            change: { type: "string", pattern: "^[IT][0-9a-f]{40}$" },
                             sha: { type: "string", pattern: "^[0-9a-f]{4,64}$" },
                         },
                     },
                     handler: async (ctx) => {
-                        const { changeId, sha } = ctx.input || {};
-                        if (!changeId === !sha) throw new CanvasError("invalid_input", "Pass exactly one of changeId or sha.");
-                        notify(ctx.instanceId, "open-commit", { changeId, sha });
-                        return { changeId, sha };
+                        const { change, sha } = ctx.input || {};
+                        if (!change === !sha) throw new CanvasError("invalid_input", "Pass exactly one of change or sha.");
+                        notify(ctx.instanceId, "open-commit", { change, sha });
+                        return { change, sha };
                     },
                 },
                 {

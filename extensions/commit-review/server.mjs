@@ -109,10 +109,10 @@ const api = {
     "GET /api/events": openStream,
     "POST /api/stack": async (canvas, body) => ({ ...await getStack(canvas.cwd, { enable: body.enable === true }), waiting: canvas.waiting }),
     "POST /api/branches": (canvas) => listBranches(canvas.cwd),
-    "POST /api/change": (canvas, { changeId, sha, base, patchset, fullFiles }) =>
-        getChange(canvas.cwd, { changeId, sha, base, patchset, fullFiles }),
-    "POST /api/thread": (canvas, { changeId, sha, patchset, side, path, line, body }) =>
-        addThread(canvas.cwd, { changeId, sha, patchset, side, path, line, body }),
+    "POST /api/change": (canvas, { change, sha, base, patchset, fullFiles }) =>
+        getChange(canvas.cwd, { change, sha, base, patchset, fullFiles }),
+    "POST /api/thread": (canvas, { change, sha, patchset, side, path, line, body }) =>
+        addThread(canvas.cwd, { change, sha, patchset, side, path, line, body }),
     "POST /api/reply": (canvas, { threadId, body, resolve }) =>
         reply(canvas.cwd, { threadId, body, resolve, author: "user" }),
     "POST /api/edit": async (canvas, { threadId, commentId, body }) => {

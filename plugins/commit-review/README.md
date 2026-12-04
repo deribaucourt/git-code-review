@@ -12,8 +12,8 @@ whole and doesn't change anything. Commit Review works on local commits before
 they're pushed, and the agent changes them in response to your comments.
 
 The plugin bundles the **Commit Review** canvas and the `git-commit-review`
-skill, which teaches the agent to keep each commit's `Change-Id` trailer when it
-amends or rebases.
+skill, which teaches the agent to keep each commit's identity when it amends or
+rebases: its `Change-Id` trailer in projects that use them, its title otherwise.
 
 ## Installation
 

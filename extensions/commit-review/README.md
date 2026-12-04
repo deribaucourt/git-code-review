@@ -17,30 +17,37 @@ ends. **Cancel** stops the turn, and stops waiting even if the session is gone.
 
 ## Patchsets
 
-Every commit is a change, identified by the `Change-Id: I<40 hex>` trailer in
-its message. When the agent amends or rebases a commit and keeps the trailer,
-the canvas records the new version as the next patchset of the same change.
-Compare any patchset with an older one, or with its parent commit. Threads stay
+Every commit is a change. When the agent amends or rebases a commit, the
+canvas records the new version as the next patchset of the same change. Compare
+any patchset with an older one, or with its parent commit. Threads stay
 attached to the patchset they were written on.
 
-Commits without a `Change-Id` still show up, but each rewrite starts a new
-change. The bundled `git-commit-review` skill tells the agent how to add and
-keep the trailers.
+How the canvas recognizes a change depends on the project:
+
+- If the base branch's recent history has `Change-Id: I<40 hex>` trailers, or
+  `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` or `.github/copilot-instructions.md`
+  mentions Change-Id, the trailer identifies the change. The agent keeps it
+  when it rewrites a commit and adds one to new commits.
+- Otherwise the commit title does, and the agent doesn't add trailers. Changes
+  show a **Tracked by title** marker. Rewording a title starts a new change,
+  and of two commits with the same title only the newest gets patchsets.
+
+The bundled `git-commit-review` skill tells the agent the rules for each case.
 
 Once you've opened the canvas on a branch, it records patchsets after each of
 the agent's tool calls and whenever you reload. Each patchset is kept under
-`refs/review/<branch>/<Change-Id>/<n>` in the repository so `git gc` doesn't
-drop old versions. Delete those refs to forget them.
+`refs/review/<branch>/<key>/<n>` in the repository so `git gc` doesn't drop old
+versions. Delete those refs to forget them.
 
 ## Agent tools
 
 | Tool | Use |
 | --- | --- |
-| `review_get_stack` | Branch, base and commits with their Change-Id, latest patchset and open thread count |
+| `review_get_stack` | Branch, base, key scheme and commits with their change key, latest patchset and open thread count |
 | `review_list_threads` | Sent threads with their commit, patchset, path, line, quoted line and conversation |
 | `review_reply` | Answer a thread, and resolve or reopen it |
 
-The canvas also has two actions. `open_commit` shows a commit by Change-Id or
+The canvas also has two actions. `open_commit` shows a commit by change key or
 SHA, and `refresh` reloads the stack.
 
 ## Data and security

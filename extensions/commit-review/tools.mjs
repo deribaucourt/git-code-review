@@ -8,14 +8,14 @@ export function createReviewTools(getCwd) {
     return [
         {
             name: "review_get_stack",
-            description: "Show the commit stack under review on the current branch, newest first: the branch, its remote copy and base, then each commit's SHA, subject, Change-Id, latest patchset number and count of unresolved review threads.",
+            description: "Show the commit stack under review on the current branch, newest first: the branch, its remote copy and base, how changes are tracked (keys: \"change-id\" when the project uses Change-Id trailers, \"title\" otherwise), then each commit's SHA, subject, Change-Id, change key, latest patchset number and count of unresolved review threads.",
             parameters: noParameters,
             skipPermission: true,
             handler: async () => asText(await getStack(getCwd(), { enable: true })),
         },
         {
             name: "review_list_threads",
-            description: "List the user's review threads on the current branch's commits. Each thread has its Change-Id, the commit's current SHA and latest patchset, the patchset, path, side and line it was written on (path /COMMIT_MSG is the commit message, side \"a\" is the parent's version), the quoted line, and the conversation. Comments the user has not sent yet are left out.",
+            description: "List the user's review threads on the current branch's commits, with how changes are tracked (keys). Each thread has its change key, the commit's current SHA and latest patchset, the patchset, path, side and line it was written on (path /COMMIT_MSG is the commit message, side \"a\" is the parent's version), the quoted line, and the conversation. Comments the user has not sent yet are left out.",
             parameters: {
                 type: "object",
                 additionalProperties: false,
