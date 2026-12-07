@@ -7,9 +7,13 @@ const FORMAT = "commit-review";
 const VERSION = 2;
 const queues = new Map();
 
-export function storePath(key) {
+export function dataPath(...parts) {
     const home = process.env.COPILOT_HOME || join(homedir(), ".copilot");
-    return join(home, "extension-data", "commit-review", "reviews", `${key}.json`);
+    return join(home, "extension-data", "commit-review", ...parts);
+}
+
+export function storePath(key) {
+    return dataPath("reviews", `${key}.json`);
 }
 
 export async function readStore(key) {
@@ -58,16 +62,20 @@ export function updateStore(key, mutate) {
     return serialized(`store:${key}`, async () => {
         const data = await readStore(key);
         const result = await mutate(data);
-        const path = storePath(key);
-        await mkdir(dirname(path), { recursive: true });
-        const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-        try {
-            await writeFile(temporary, JSON.stringify(data, null, 2));
-            await rename(temporary, path);
-        } catch (error) {
-            await rm(temporary, { force: true });
-            throw error;
-        }
+        await writeJsonAtomic(storePath(key), data);
         return result;
     });
+}
+
+// A uniquely named temporary file, then a rename, so readers never see half a file.
+export async function writeJsonAtomic(path, data) {
+    await mkdir(dirname(path), { recursive: true });
+    const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+    try {
+        await writeFile(temporary, JSON.stringify(data, null, 2));
+        await rename(temporary, path);
+    } catch (error) {
+        await rm(temporary, { force: true });
+        throw error;
+    }
 }
