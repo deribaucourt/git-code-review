@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { relative } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
 import { changeId, createRepo, fakeAgent, useCopilotHome } from "../extensions/commit-review/fixtures.mjs";
@@ -13,7 +14,7 @@ test("review a commit in the canvas and see the agent answer", async (t) => {
     repo.commit(`Add greeting\n\nChange-Id: ${changeId(1)}`, { "hello.txt": `hello\n${tail}` });
 
     const prompts = [];
-    const entry = await startServer("ui-test", { cwd: repo.dir, agent: fakeAgent(prompts) });
+    const entry = await startServer("ui-test", { workspace: repo.dir, agent: fakeAgent(prompts) });
     t.after(() => stopServer("ui-test"));
     const browser = await chromium.launch();
     t.after(() => browser.close());
@@ -79,6 +80,32 @@ test("review a commit in the canvas and see the agent answer", async (t) => {
     repo.commit(`Add farewell\n\nChange-Id: ${changeId(2)}`, { "bye.txt": "bye\n" });
     await page.getByRole("button", { name: "Reload the commit stack" }).click();
     await page.getByRole("button", { name: /Add farewell/ }).waitFor();
-    assert.equal(await page.locator("#repo-path").textContent(), repo.dir);
+    const repoSelect = page.getByRole("combobox", { name: "Repository" });
+    assert.equal(await repoSelect.inputValue(), repo.dir);
+
+    // Another repository joins the review from its path, relative to the workspace.
+    const other = createRepo(t);
+    other.git("switch", "-q", "-c", "side");
+    other.commit("Add side note", { "note.txt": "note\n" });
+    await repoSelect.selectOption({ label: "Select a new git repository…" });
+    await page.getByRole("textbox", { name: "Repository path" }).fill(relative(repo.dir, other.dir));
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("button", { name: /Add side note/ }).waitFor();
+    assert.equal(await repoSelect.inputValue(), other.dir);
+
+    // A slow answer for the repository the user just left must not replace the one they switched to.
+    let answered;
+    const delayed = new Promise((done) => { answered = done; });
+    await page.route("**/api/stack", async (route) => {
+        if (!route.request().postData().includes(other.dir)) return route.continue();
+        const response = await route.fetch();
+        setTimeout(() => route.fulfill({ response }).then(answered), 500);
+    });
+    await page.getByRole("button", { name: "Reload the commit stack" }).click();
+    await repoSelect.selectOption(repo.dir);
+    await page.getByRole("button", { name: /Add farewell/ }).waitFor();
+    await delayed;
+    await page.waitForTimeout(100);
+    assert.equal(await page.getByRole("button", { name: /Add side note/ }).count(), 0);
     assert.deepEqual(errors, []);
 });

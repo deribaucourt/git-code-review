@@ -36,7 +36,7 @@ export async function listRepositories(workspace) {
     const contexts = await Promise.all([workspace, ...added].map(contextOf));
     const seen = new Set();
     return contexts.filter((context) => context && !seen.has(context.root) && seen.add(context.root))
-        .map(({ root, branch }) => ({ root, label: labelOf(workspace, root), branch }));
+        .map(({ root, key, branch }) => ({ root, key, label: labelOf(workspace, root), branch }));
 }
 
 // Takes a path absolute or relative to the workspace, and keeps the top level of its repository.

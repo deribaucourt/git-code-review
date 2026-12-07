@@ -86,11 +86,13 @@ Threads live in private extension data, as the SDK canvas guidance recommends: `
 
 The file is keyed by branch. Each branch entry holds the chosen base and that branch's threads.
 
+The repositories under review are listed per workspace in `<copilot-home>/extension-data/commit-review/workspaces/<workspace-key>.json`, where `<workspace-key>` is a hash of the workspace's real path. The workspace's own repository, when it is one, always comes first and isn't stored; the file holds the ones the user added. An unreadable list reads as empty, since it only holds shortcuts.
+
 A thread records: id, change key (or SHA, for an untracked duplicate), patchset, path (or `/COMMIT_MSG` for the message), side (`a` for the base side, `b` for the commit side), line number, resolved flag, and its comments. A comment records its author (`user` or `agent`), body and timestamp.
 
 ### Canvas UI
 
-- **Header.** The canvas title, the repository path and a reload button.
+- **Header.** The canvas title, the repository menu and a reload button. The menu lists the workspace's repositories, labelled by their path relative to the workspace, and ends with "Select a new git repository…", which opens an inline path field (webviews block `window.prompt`). The canvas opens even when the workspace isn't a repository and asks for one. Every API call names the repository it targets, and the server rejects one that isn't listed.
 - **Layout.** Two columns: the stack on the left and the open commit on the right. Under 760px wide, which is common in the canvas area, the stack sits above the commit instead.
 - **Stack list.** The header shows three labels: the current branch, its remote copy when there is one (with ahead and behind counts, so it's clear what hasn't been pushed yet), and the base, for example `feature/foo · origin/feature/foo ↑2 → origin/main · 4 ahead`. Below it, one row per commit, newest first: title, short hash, `PS n`, unresolved count, and the missing-Change-Id or duplicate marker where it applies.
 - **Commit view.** It shows a compare bar, the commit message, then each changed file.
@@ -98,7 +100,7 @@ A thread records: id, change key (or SHA, for an untracked duplicate), patchset,
   - The commit message renders as the numbered lines of the full message, trailers included, under the `/COMMIT_MSG` path. Against an earlier patchset it shows as a diff of the two messages.
   - Diffs are unified tables with old and new line numbers, built from `git diff --unified=3` parsed on the server. A "Full file" button in each modified file's header shows that whole file; the server expands only the files asked for. Binary files and renames show as one line.
   - Clicking a line number opens an inline editor. Threads show under their line, with Reply, Done (reply "Done" and resolve), Resolve or Reopen, and Edit and Discard while the latest comment is still a draft. A thread belongs to one side of one patchset. Threads that the current comparison can't place on a line, such as those on an earlier patchset, are listed above the files with their patchset, path, line and quoted text, so none get lost. Porting them onto the new lines, as Gerrit does, is left for later.
-- **Send to agent.** A button in the stack header. It calls `session.send`, asking the agent to address the unresolved threads with the review skill. The user's comments are saved as drafts, which they can edit or discard and the agent can't see. The button publishes them, then sends the prompt if any thread is unresolved.
+- **Send to agent.** A button in the stack header. It calls `session.send`, asking the agent to address the unresolved threads with the review skill. The user's comments are saved as drafts, which they can edit or discard and the agent can't see. The button publishes them, then sends the prompt if any thread is unresolved. It covers every listed repository: it publishes the drafts of each, and the prompt names each repository and branch with its unresolved count. Its label counts the open threads of the other repositories too. A repository that is broken or detached is skipped.
 - **Waiting for the agent.** Once the prompt is sent, the button is disabled and a spinner with a Cancel button shows under it until the session emits `session.idle`. Cancel calls `session.abort()` and stops waiting whether or not the abort succeeds, so a session that ended never locks the page. The waiting flag lives in the extension's memory, per canvas, and comes back with the stack, so a reloaded page sees it too. Restarting the extension clears it.
 - The page updates over an SSE channel whenever patchsets or threads change, so agent replies show up without a reload.
 

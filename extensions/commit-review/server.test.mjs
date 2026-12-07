@@ -18,13 +18,18 @@ test("loopback API requires its token and rejects foreign hosts and origins", ()
     assert.equal(authorized({ "sec-fetch-site": "cross-site" }), false);
 });
 
-async function openServer(t, agentOptions) {
-    useCopilotHome(t);
+function topicRepo(t) {
     const repo = createRepo(t, { changeIds: true });
     repo.git("switch", "-q", "-c", "topic");
     repo.commit(`Add greeting\n\nChange-Id: ${changeId(1)}`, { "hello.txt": "hello\n" });
+    return repo;
+}
+
+async function openServer(t, agentOptions) {
+    useCopilotHome(t);
+    const repo = topicRepo(t);
     const prompts = [];
-    const entry = await startServer(`test-${process.hrtime.bigint()}`, { cwd: repo.dir, agent: fakeAgent(prompts, agentOptions) });
+    const entry = await startServer(`test-${process.hrtime.bigint()}`, { workspace: repo.dir, agent: fakeAgent(prompts, agentOptions) });
     t.after(() => stopServer(entry.instanceId));
     const headers = { "x-commit-review-token": entry.token };
     const post = async (path, body, extra = headers) => {
@@ -35,11 +40,11 @@ async function openServer(t, agentOptions) {
         });
         return { status: res.status, body: await res.json() };
     };
-    return { entry, headers, post, prompts };
+    return { entry, headers, post, prompts, repo };
 }
 
 test("review API threads comments and hands them to the agent", async (t) => {
-    const { entry, headers, post, prompts } = await openServer(t);
+    const { entry, headers, post, prompts, repo } = await openServer(t);
     assert.equal((await post("/api/stack", { enable: true }, {})).status, 403);
 
     const stack = (await post("/api/stack", { enable: true })).body;
@@ -65,9 +70,47 @@ test("review API threads comments and hands them to the agent", async (t) => {
     assert.match(prompts[0], /"topic"/);
     assert.equal((await post("/api/discard", draft)).status, 400);
 
-    await reply(entry.cwd, { threadId: created.body.id, body: "Done", resolve: false, author: "agent" });
+    await reply(repo.dir, { threadId: created.body.id, body: "Done", resolve: false, author: "agent" });
     const change = (await post("/api/change", { change: changeId(1) })).body;
     assert.deepEqual(change.threads[0].comments.map((comment) => [comment.author, comment.body]), [["user", "Say hello instead"], ["agent", "Done"]]);
+});
+
+test("one Send publishes the comments of every listed repository", async (t) => {
+    const { entry, headers, post, prompts, repo } = await openServer(t);
+    const other = topicRepo(t);
+    const detached = createRepo(t);
+    detached.git("switch", "-q", "--detach");
+    const unborn = createRepo(t);
+    unborn.git("symbolic-ref", "HEAD", "refs/heads/unborn");
+    assert.equal((await post("/api/repositories/add", { path: "/nonexistent/repo" })).status, 400);
+    assert.equal((await post("/api/repositories/add", { path: other.dir })).status, 200);
+    await post("/api/repositories/add", { path: detached.dir });
+    const added = (await post("/api/repositories/add", { path: unborn.dir })).body;
+    assert.deepEqual(added.repositories.map((listed) => listed.root), [repo.dir, other.dir, detached.dir, unborn.dir]);
+
+    assert.equal((await post("/api/stack", {})).status, 400, "several repositories need a choice");
+    assert.equal((await post("/api/stack", { repository: "/tmp" })).status, 400);
+    const threadIds = [];
+    for (const repository of [repo.dir, other.dir]) {
+        await post("/api/stack", { repository, enable: true });
+        const created = await post("/api/thread", { repository, change: changeId(1), patchset: 1, side: "b", path: "hello.txt", line: 1, body: "Say hi" });
+        assert.equal(created.status, 200);
+        threadIds.push(created.body.id);
+    }
+    assert.equal((await post("/api/stack", { repository: repo.dir })).body.pendingElsewhere, 1);
+
+    assert.deepEqual((await post("/api/send", { repository: repo.dir })).body, { sent: true, published: 2 });
+    assert.equal(prompts.length, 1);
+    assert.ok(prompts[0].includes(repo.dir) && prompts[0].includes(other.dir));
+    assert.ok(!prompts[0].includes(detached.dir) && !prompts[0].includes(unborn.dir));
+
+    // The page shows one repository but counts the others' threads, so their changes reach it too.
+    const events = await fetch(`${entry.origin}/api/events`, { headers });
+    const reader = events.body.pipeThrough(new TextDecoderStream()).getReader();
+    t.after(() => reader.cancel());
+    await reply(other.dir, { threadId: threadIds[1], body: "Done", author: "agent" });
+    let seen = "";
+    while (!seen.includes("event: review")) seen += (await reader.read()).value;
 });
 
 test("the page waits for the agent until it goes idle or the user cancels", async (t) => {

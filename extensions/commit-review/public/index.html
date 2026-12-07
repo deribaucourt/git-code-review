@@ -10,9 +10,15 @@
 <body>
   <div class="topbar">
     <h1>Commit Review</h1>
-    <span id="repo-path" class="topbar-path"></span>
+    <select id="repo-select" class="topbar-repo" aria-label="Repository"></select>
+    <form id="repo-add" class="topbar-add" hidden>
+      <input id="repo-add-path" type="text" aria-label="Repository path" placeholder="Path, absolute or relative to the workspace" required>
+      <button class="action-button primary" type="submit">Add</button>
+      <button id="repo-add-cancel" class="action-button" type="button">Cancel</button>
+    </form>
     <button id="refresh-button" class="action-button" type="button" aria-label="Reload the commit stack" title="Reload the commit stack">Reload</button>
   </div>
+  <p id="no-repository" class="review-notice" hidden>The workspace isn't a git repository. Add one to review.</p>
   <main id="review" class="review-panel" aria-label="Commit review"></main>
   <output id="toast" class="toast" aria-live="polite"></output>
 </body>

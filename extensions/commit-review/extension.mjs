@@ -1,8 +1,8 @@
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
-import { repoContext } from "./git.mjs";
 import { scheduleRecord } from "./service.mjs";
 import { createReviewTools } from "./tools.mjs";
 import { agentIdle, sendEvent, startServer, stopServer } from "./server.mjs";
+import { listRepositories } from "./workspace.mjs";
 
 const emptySchema = { type: "object", additionalProperties: false, properties: {} };
 
@@ -20,15 +20,14 @@ function notify(instanceId, event, data) {
     throw new CanvasError("not_open", `No Commit Review canvas is open as ${instanceId}.`);
 }
 
-// Starts the page server for one canvas panel, on the session's repository.
+// Starts the page server for one canvas panel, on the session's workspace and the repositories it reviews.
 async function openPanel({ instanceId, session: info }) {
-    const cwd = info?.workingDirectory;
-    if (!cwd) throw new CanvasError("no_working_directory", "Commit Review needs the session's working directory to find its repository.");
-    sessionCwd = cwd;
-    const { url } = await startServer(instanceId, { cwd, agent })
-        .catch((error) => Promise.reject(new CanvasError("not_a_git_repository", error.message)));
-    const { branch } = await repoContext(cwd);
-    return { title: "Commit Review", status: branch ?? "Detached HEAD", url };
+    const workspace = info?.workingDirectory;
+    if (!workspace) throw new CanvasError("no_working_directory", "Commit Review needs the session's working directory to find its repositories.");
+    sessionCwd = workspace;
+    const { url } = await startServer(instanceId, { workspace, agent });
+    const [first] = await listRepositories(workspace);
+    return { title: "Commit Review", status: first ? first.branch ?? "Detached HEAD" : "No repository", url };
 }
 
 const agent = {

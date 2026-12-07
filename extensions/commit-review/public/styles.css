@@ -69,14 +69,32 @@ code {
   white-space: nowrap;
 }
 
-.topbar-path {
-  flex: 1;
+.topbar-repo {
   min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
+  max-width: 40%;
   font: 12px var(--mono);
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.topbar-add {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+}
+
+.topbar-add input {
+  flex: 1;
+  min-width: 0;
+  font: 12px var(--mono);
+}
+
+.topbar-add[hidden] {
+  display: none;
+}
+
+#refresh-button {
+  margin-left: auto;
 }
 
 .toast {

@@ -31,7 +31,7 @@ function divergence(counts) {
 }
 
 // The current branch's commit stack on the left, one change with its threads on the right.
-export function createReview({ root, post, showToast, onStack }) {
+export function createReview({ root, post, showToast }) {
   const state = {
     stack: null,
     change: null,
@@ -44,6 +44,7 @@ export function createReview({ root, post, showToast, onStack }) {
     unsaved: new Map(),
     branchNames: [],
     requestId: 0,
+    stackRequestId: 0,
   };
   const stackColumn = el("section", { className: "review-stack", "aria-label": "Commits under review" });
   const changeColumn = el("section", { className: "review-change", "aria-label": "Commit contents", "aria-live": "polite" });
@@ -100,7 +101,8 @@ export function createReview({ root, post, showToast, onStack }) {
         selected: stack.base?.chosen && stack.base.ref === name,
       })),
     ]);
-    const unresolved = stack.commits.reduce((total, commit) => total + commit.unresolved, 0);
+    // Send also covers the other repositories under review.
+    const unresolved = stack.commits.reduce((total, commit) => total + commit.unresolved, stack.pendingElsewhere);
     const plural = (count, word) => `${count} ${word}${count > 1 ? "s" : ""}`;
     const send = el("button", {
       type: "button",
@@ -432,11 +434,11 @@ export function createReview({ root, post, showToast, onStack }) {
   }
 
   async function reload({ enable = false } = {}) {
+    const requestId = ++state.stackRequestId;
     const result = await run(() => Promise.all([post("/api/stack", { enable }), post("/api/branches", {})]));
-    if (!result) return;
+    if (!result || requestId !== state.stackRequestId) return;
     [state.stack, state.branchNames] = result;
     const { stack } = state;
-    onStack(stack);
     if (!state.selection && stack.commits.length) {
       const first = stack.commits.find((commit) => commit.unresolved) || stack.commits[0];
       state.selection = selectionOf(first);
@@ -457,6 +459,14 @@ export function createReview({ root, post, showToast, onStack }) {
   return {
     reload,
     setWaiting,
+    switchRepository() {
+      select(null);
+      // Drops a commit still loading from the previous repository, so nothing gets posted to the wrong one.
+      state.requestId++;
+      state.stack = state.change = null;
+      state.unsaved.clear();
+      return reload();
+    },
     openCommit(selection) {
       select(selection);
       return reload();

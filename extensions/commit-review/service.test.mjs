@@ -235,8 +235,9 @@ test("the chosen base is stored per branch and validated", async (t) => {
 });
 
 test("the hand-off prompt points the agent at the review tools", () => {
-    const prompt = buildAddressCommentsPrompt("topic", 3);
-    assert.match(prompt, /"topic"/);
+    const prompt = buildAddressCommentsPrompt([{ root: "/work/app", branch: "topic", unresolved: 3 }, { root: "/work/lib", branch: "fix", unresolved: 1 }]);
+    assert.match(prompt, /"topic" in \/work\/app \(3 unresolved\)/);
+    assert.match(prompt, /"fix" in \/work\/lib \(1 unresolved\)/);
     assert.match(prompt, /review_list_threads/);
     assert.match(prompt, /review_reply/);
 });

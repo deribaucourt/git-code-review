@@ -2,17 +2,23 @@ import { createReview } from "./review.mjs";
 
 const token = new URLSearchParams(location.search).get("token");
 const headers = { "x-commit-review-token": token };
+const ADD_REPOSITORY = ":add";
 const panel = document.getElementById("review");
-const repoPath = document.getElementById("repo-path");
+const noRepository = document.getElementById("no-repository");
+const repoSelect = document.getElementById("repo-select");
+const addForm = document.getElementById("repo-add");
+const addPath = document.getElementById("repo-add-path");
 const reloadButton = document.getElementById("refresh-button");
 const toast = document.getElementById("toast");
 let toastTimer;
+// Root of the repository the page shows; every request names it.
+let repository = null;
 
 async function post(path, data) {
   const response = await fetch(path, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify(data),
+    body: JSON.stringify({ ...data, repository: repository ?? undefined }),
   });
   const result = await response.json();
   if (response.ok) return result;
@@ -26,18 +32,76 @@ function showToast(message) {
   toastTimer = setTimeout(() => delete toast.dataset.shown, 2500);
 }
 
-const review = createReview({
-  root: panel,
-  post,
-  showToast,
-  onStack: ({ root }) => {
-    repoPath.textContent = root;
-    repoPath.title = root;
-  },
+const review = createReview({ root: panel, post, showToast });
+
+// Refreshes only once a repository is chosen; until then the server has nothing to show.
+const reloadReview = () => repository && review.reload();
+
+function showAddForm(shown) {
+  addForm.hidden = !shown;
+  // With nothing listed yet, the menu would only offer to add one.
+  repoSelect.hidden = !repository;
+  if (shown) addPath.focus();
+}
+
+function fillRepositories(repositories) {
+  const options = repositories.map(({ root, label }) => {
+    const option = new Option(label, root, false, root === repository);
+    option.title = root;
+    return option;
+  });
+  repoSelect.replaceChildren(...options, new Option("Select a new git repository…", ADD_REPOSITORY));
+  repoSelect.value = repository;
+}
+
+async function openRepository(root) {
+  repository = root;
+  repoSelect.value = root;
+  noRepository.hidden = true;
+  panel.hidden = false;
+  showAddForm(false);
+  await review.switchRepository();
+}
+
+// The page starts on the first listed repository, or asks for one when the workspace has none.
+async function loadRepositories() {
+  const { repositories } = await post("/api/repositories", {});
+  if (!repositories.some(({ root }) => root === repository)) repository = repositories[0]?.root ?? null;
+  fillRepositories(repositories);
+  if (!repository) {
+    noRepository.hidden = false;
+    panel.hidden = true;
+    return showAddForm(true);
+  }
+  await openRepository(repository);
+}
+
+repoSelect.addEventListener("change", () => {
+  if (repoSelect.value === ADD_REPOSITORY) {
+    repoSelect.value = repository;
+    return showAddForm(true);
+  }
+  openRepository(repoSelect.value);
 });
 
+addForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const { root, repositories } = await post("/api/repositories/add", { path: addPath.value });
+    addPath.value = "";
+    repository = root;
+    fillRepositories(repositories);
+    await openRepository(root);
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+
+document.getElementById("repo-add-cancel").addEventListener("click", () => showAddForm(!repository));
+
 const handlers = {
-  review: () => review.reload(),
+  repositories: () => loadRepositories(),
+  review: reloadReview,
   agent: ({ waiting }) => review.setWaiting(waiting),
   "open-commit": ({ change, sha }) => review.openCommit(change ? { change } : { sha }),
 };
@@ -70,14 +134,14 @@ async function keepListening() {
 reloadButton.addEventListener("click", async () => {
   reloadButton.disabled = true;
   try {
-    await review.reload();
+    await reloadReview();
   } finally {
     reloadButton.disabled = false;
   }
 });
 
 if (token) {
-  review.reload();
+  loadRepositories().catch((error) => showToast(error.message));
   keepListening();
 } else {
   panel.textContent = "This page needs the token the canvas opens it with.";

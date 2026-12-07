@@ -2,10 +2,11 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { listBranches, repoContext } from "./git.mjs";
+import { listBranches } from "./git.mjs";
 import {
     addThread,
     buildAddressCommentsPrompt,
+    countUnresolved,
     discardComment,
     editComment,
     getChange,
@@ -16,6 +17,7 @@ import {
     reviewEvents,
     setBase,
 } from "./service.mjs";
+import { addRepository, listRepositories, resolveRepository } from "./workspace.mjs";
 
 export const TOKEN_HEADER = "x-commit-review-token";
 const MAX_BODY = 64 * 1024;
@@ -86,9 +88,12 @@ function broadcast(canvas, event, data) {
     }
 }
 
+// Any listed repository matters to the page: it shows one and counts the others' open threads.
 reviewEvents.on("change", ({ key }) => {
     for (const canvas of canvases.values()) {
-        if (canvas.reviewKey === key) broadcast(canvas, "review", { key });
+        listRepositories(canvas.workspace)
+            .then((repositories) => repositories.some((listed) => listed.key === key) && broadcast(canvas, "review", { key }))
+            .catch(() => {});
     }
 });
 
@@ -105,39 +110,60 @@ function openStream(canvas, req, res) {
     req.once("close", () => canvas.streams.delete(res));
 }
 
+// Runs a route on the listed repository the request names in `repository`.
+const inRepository = (route) => async (canvas, body) => route(await resolveRepository(canvas.workspace, body.repository), body, canvas);
+
+// Skips a repository that can't take part right now, such as one on a detached HEAD or with no commit yet.
+const unlessBroken = (promise, fallback) => promise.catch(() => fallback);
+
 const api = {
     "GET /api/events": openStream,
-    "POST /api/stack": async (canvas, body) => ({ ...await getStack(canvas.cwd, { enable: body.enable === true }), waiting: canvas.waiting }),
-    "POST /api/branches": (canvas) => listBranches(canvas.cwd),
-    "POST /api/change": (canvas, { change, sha, base, patchset, fullFiles }) =>
-        getChange(canvas.cwd, { change, sha, base, patchset, fullFiles }),
-    "POST /api/thread": (canvas, { change, sha, patchset, side, path, line, body }) =>
-        addThread(canvas.cwd, { change, sha, patchset, side, path, line, body }),
-    "POST /api/reply": (canvas, { threadId, body, resolve }) =>
-        reply(canvas.cwd, { threadId, body, resolve, author: "user" }),
-    "POST /api/edit": async (canvas, { threadId, commentId, body }) => {
-        await editComment(canvas.cwd, { threadId, commentId, body });
+    "POST /api/repositories": async (canvas) => ({ repositories: await listRepositories(canvas.workspace) }),
+    "POST /api/repositories/add": async (canvas, { path }) => ({
+        ...await addRepository(canvas.workspace, path),
+        repositories: await listRepositories(canvas.workspace),
+    }),
+    "POST /api/stack": inRepository(async (cwd, body, canvas) => {
+        const stack = await getStack(cwd, { enable: body.enable === true });
+        const others = (await listRepositories(canvas.workspace)).filter((listed) => listed.root !== stack.root);
+        const pending = await Promise.all(others.map((listed) => unlessBroken(countUnresolved(listed.root), 0)));
+        return { ...stack, pendingElsewhere: pending.reduce((total, count) => total + count, 0), waiting: canvas.waiting };
+    }),
+    "POST /api/branches": inRepository((cwd) => listBranches(cwd)),
+    "POST /api/change": inRepository((cwd, { change, sha, base, patchset, fullFiles }) =>
+        getChange(cwd, { change, sha, base, patchset, fullFiles })),
+    "POST /api/thread": inRepository((cwd, { change, sha, patchset, side, path, line, body }) =>
+        addThread(cwd, { change, sha, patchset, side, path, line, body })),
+    "POST /api/reply": inRepository((cwd, { threadId, body, resolve }) =>
+        reply(cwd, { threadId, body, resolve, author: "user" })),
+    "POST /api/edit": inRepository(async (cwd, { threadId, commentId, body }) => {
+        await editComment(cwd, { threadId, commentId, body });
         return { saved: true };
-    },
-    "POST /api/discard": async (canvas, { threadId, commentId }) => {
-        await discardComment(canvas.cwd, { threadId, commentId });
+    }),
+    "POST /api/discard": inRepository(async (cwd, { threadId, commentId }) => {
+        await discardComment(cwd, { threadId, commentId });
         return { discarded: true };
-    },
-    "POST /api/base": async (canvas, { ref = null }) => {
-        await setBase(canvas.cwd, ref);
+    }),
+    "POST /api/base": inRepository(async (cwd, { ref = null }) => {
+        await setBase(cwd, ref);
         return { saved: true };
-    },
-    // Publishes the drafts, then hands the open threads to the agent if there are any.
+    }),
+    // Publishes the drafts of every listed repository, then hands their open threads to the agent in one prompt.
     "POST /api/send": async (canvas) => {
-        const published = await publishDrafts(canvas.cwd);
-        const stack = await getStack(canvas.cwd);
-        const unresolved = stack.commits.reduce((total, commit) => total + commit.unresolved, 0);
-        if (!unresolved && !published) throw new ReviewInputError("There are no comments to send.");
-        if (unresolved) {
-            await canvas.agent.send(buildAddressCommentsPrompt(stack.branch, unresolved));
+        let published = 0;
+        const targets = [];
+        for (const { root } of await listRepositories(canvas.workspace)) {
+            published += await unlessBroken(publishDrafts(root), 0);
+            const stack = await unlessBroken(getStack(root), null);
+            const unresolved = stack?.commits.reduce((total, commit) => total + commit.unresolved, 0);
+            if (unresolved) targets.push({ root, branch: stack.branch, unresolved });
+        }
+        if (!targets.length && !published) throw new ReviewInputError("There are no comments to send.");
+        if (targets.length) {
+            await canvas.agent.send(buildAddressCommentsPrompt(targets));
             setWaiting(canvas, true);
         }
-        return { sent: unresolved > 0, published };
+        return { sent: targets.length > 0, published };
     },
     // Stops waiting even when the abort fails, so a session that went away never locks the page.
     "POST /api/cancel": async (canvas) => {
@@ -177,18 +203,17 @@ async function handle(canvas, req, res) {
     respondJson(res, 200, await route(canvas, await readBody(req)));
 }
 
-// Opening a canvas that is already open only points it at the session's current directory.
+// Opening a canvas that is already open only points it at the session's current workspace.
 // agent is { send(prompt), abort() } for the session the canvas belongs to.
-export async function startServer(instanceId, { cwd, agent }) {
-    const reviewKey = (await repoContext(cwd)).key;
+export async function startServer(instanceId, { workspace, agent }) {
     const open = canvases.get(instanceId);
     if (open) {
-        Object.assign(open, { cwd, agent, reviewKey });
-        broadcast(open, "review", { key: reviewKey });
+        Object.assign(open, { workspace, agent });
+        broadcast(open, "repositories", {});
         return open;
     }
 
-    const canvas = { instanceId, cwd, agent, reviewKey, waiting: false, token: randomBytes(24).toString("base64url"), streams: new Set() };
+    const canvas = { instanceId, workspace, agent, waiting: false, token: randomBytes(24).toString("base64url"), streams: new Set() };
     canvas.server = createServer((req, res) => {
         handle(canvas, req, res).catch((error) => {
             if (res.headersSent) return res.destroy();

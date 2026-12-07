@@ -274,6 +274,13 @@ export function discardComment(cwd, { threadId, commentId }) {
     });
 }
 
+// Threads still waiting on the branch: unsent drafts and unresolved conversations.
+export async function countUnresolved(cwd) {
+    const context = await repoContext(cwd);
+    const entry = context.branch && (await readStore(context.key)).branches[context.branch];
+    return entry ? entry.threads.filter((thread) => !thread.resolved).length : 0;
+}
+
 // Sends every draft on the branch to the agent. Returns how many there were.
 export async function publishDrafts(cwd) {
     const context = await requireBranch(cwd);
@@ -322,8 +329,11 @@ export async function setBase(cwd, ref) {
     changed(context);
 }
 
-export function buildAddressCommentsPrompt(branch, unresolved) {
-    return `The user published review comments on the commits of branch ${JSON.stringify(branch)} in the Commit Review canvas (${unresolved} unresolved).
+// targets: [{ root, branch, unresolved }], one per repository with unresolved threads.
+export function buildAddressCommentsPrompt(targets) {
+    const lines = targets.map(({ root, branch, unresolved }) => `- branch ${JSON.stringify(branch)} in ${root} (${unresolved} unresolved)`);
+    return `The user published review comments in the Commit Review canvas, on the commits of:
+${lines.join("\n")}
 
 Use the git-commit-review skill. Call review_list_threads, rework the commits the threads point at with amend, fixup or interactive rebase, so each one stays the same change (the skill explains how), then answer every thread with review_reply. Resolve a thread only when you made the requested change; if you disagree, explain why and leave it open.`;
 }

@@ -15,6 +15,15 @@ Comments stay as drafts, which you can edit or discard, until you choose
 The button stays grayed out, with a spinner under it, until the agent's turn
 ends. **Cancel** stops the turn, and stops waiting even if the session is gone.
 
+## Several repositories
+
+The repository menu at the top lists the workspace's own repository and any you
+add with **Select a new git repository…**, which asks for a path, absolute or
+relative to the workspace. The list is kept per workspace. Each repository
+keeps its own threads, and you can comment in several before sending:
+**Send to agent** publishes the drafts of every listed repository at once, and
+the prompt names each repository with unresolved threads.
+
 ## Patchsets
 
 Every commit is a change. When the agent amends or rebases a commit, the
@@ -53,7 +62,8 @@ SHA, and `refresh` reloads the stack.
 ## Data and security
 
 Threads are stored per repository in
-`~/.copilot/extension-data/commit-review/reviews/` (or under `COPILOT_HOME`).
+`~/.copilot/extension-data/commit-review/reviews/` (or under `COPILOT_HOME`),
+and each workspace's repository list in `workspaces/` next to it.
 The canvas runs Git locally with `execFile` and serves its page on a loopback
 port that needs a per-instance token and rejects other hosts and origins. It
 has no dependencies and makes no network requests.
