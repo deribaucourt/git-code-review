@@ -42,10 +42,10 @@ The extension records patchsets by itself after each of your tool calls. Don't c
 
 ## Addressing review comments
 
-1. Call `review_list_threads`. Each thread names its change key, the commit's current SHA, the path and line, and the quoted line. Path `/COMMIT_MSG` means the commit message. Side `a` means the comment is on the parent's version of the file. `currentSha: null` means the commit is no longer on the branch under that key. Find it by its path and quoted line.
+1. Call `review_list_threads`. It answers per repository: the user can review several at once, and each entry gives the repository root. Run git for a thread in its repository. Each thread names its change key, the commit's current SHA, the path and line, and the quoted line. Path `/COMMIT_MSG` means the commit message. Side `a` means the comment is on the parent's version of the file. `currentSha: null` means the commit is no longer on the branch under that key. Find it by its path and quoted line.
 2. Fix each point in the commit the thread belongs to, not in a new commit on top. A comment on the message means rewording that commit.
 3. Run the project's tests or build if the change touched code.
-4. Answer every thread with `review_reply`. Say what you changed in a sentence or two. Pass `resolve: true` only when you made the change. If you disagree or need an answer, reply and leave the thread open. The user decides.
+4. Answer every thread with `review_reply`, passing its `repository`. Say what you changed in a sentence or two. Pass `resolve: true` only when you made the change. If you disagree or need an answer, reply and leave the thread open. The user decides.
 5. Call `review_get_stack` to check that every commit kept its key and the unresolved counts are what you expect.
 
 Keep each commit atomic while you rework the stack. If a comment asks for something that belongs in another commit, put it there.

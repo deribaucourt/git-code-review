@@ -73,7 +73,7 @@ A patchset is a git ref, `refs/review/<branch>/<key>/<n>`, pointing at the commi
 Recording is opt-in per repository and branch. It starts the first time the canvas opens on that branch or the agent calls a review tool there, which creates the branch's entry in the review file. This is a builder call. It keeps the extension from writing `refs/review/*` into a Gerrit checkout, where every commit already has a Change-Id, unless the user wants the review.
 
 Recording means walking base..HEAD and, for each key whose current SHA isn't its latest ref, creating ref n+1 with `git update-ref`. Recording runs:
-- after every agent tool call (shell commands, file edits) in the session, through the SDK's post-tool-use hook or `tool.execution_complete` event, so an iteration is caught even when the canvas is closed. The hook input carries the working directory. Tool handlers get none, so they use the session's working directory,
+- after every agent tool call (shell commands, file edits) in the session, through the SDK's post-tool-use hook or `tool.execution_complete` event, so an iteration is caught even when the canvas is closed. The hook input carries the working directory. Tool handlers get none, so they use the session's working directory. Both record every repository listed for that workspace,
 - on canvas open, on refresh, and before each review tool call.
 
 That needs the extension to start with the session instead of on first canvas open. The extension starts that way because it has no `extension.json`.
@@ -110,6 +110,8 @@ Native tools, registered with `joinSession({ tools })`, so the agent can use the
 - `review_get_stack`: branch labels, the key scheme (`keys`), and the commits with their SHA, title, Change-Id, change key, latest patchset and unresolved count.
 - `review_list_threads`: unresolved threads (or all of them, on request). Each comes with its change key, the commit's current SHA, its patchset, path, line, the quoted line, and the conversation.
 - `review_reply`: add an agent comment to a thread, and optionally resolve it.
+
+Each takes an optional `repository`, the root of one of the workspace's listed repositories. Without it, the first two answer `{repositories: [{repository, ...}]}` with one entry per listed repository, and an `error` entry for one that can't be read, so a broken repository doesn't hide the others. `review_reply` needs it only when several repositories are listed; otherwise it fails and names them.
 
 The canvas gets matching actions only where they help the agent drive an open view: `open_commit` (by change key or SHA) and `refresh`, which reloads the stack and records patchsets.
 

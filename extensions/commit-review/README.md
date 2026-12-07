@@ -56,6 +56,9 @@ versions. Delete those refs to forget them.
 | `review_list_threads` | Sent threads with their commit, patchset, path, line, quoted line and conversation |
 | `review_reply` | Answer a thread, and resolve or reopen it |
 
+Each tool takes an optional `repository`. Without it, the first two answer for
+every repository of the workspace.
+
 The canvas also has two actions. `open_commit` shows a commit by change key or
 SHA, and `refresh` reloads the stack.
 

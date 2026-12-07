@@ -11,8 +11,10 @@ let sessionCwd = process.cwd();
 function trackToolCall(input) {
     if (!input?.workingDirectory) return;
     sessionCwd = input.workingDirectory;
-    // A tool call may have amended or rebased commits; record their new patchsets in the background.
-    scheduleRecord(sessionCwd).catch(() => {});
+    // A tool call may have amended or rebased commits in any reviewed repository; record their new patchsets in the background.
+    listRepositories(sessionCwd)
+        .then((repositories) => repositories.forEach(({ root }) => scheduleRecord(root).catch(() => {})))
+        .catch(() => {});
 }
 
 function notify(instanceId, event, data) {
