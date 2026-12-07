@@ -281,6 +281,13 @@ export async function countUnresolved(cwd) {
     return entry ? entry.threads.filter((thread) => !thread.resolved).length : 0;
 }
 
+// Whether any branch of the repository still has drafts or unresolved threads, even when HEAD is detached.
+export async function hasWaitingThreads(cwd) {
+    const { branches } = await readStore((await repoContext(cwd)).key);
+    return Object.values(branches).some((entry) =>
+        entry.threads.some((thread) => !thread.resolved || thread.comments.some((comment) => comment.draft)));
+}
+
 // Sends every draft on the branch to the agent. Returns how many there were.
 export async function publishDrafts(cwd) {
     const context = await requireBranch(cwd);

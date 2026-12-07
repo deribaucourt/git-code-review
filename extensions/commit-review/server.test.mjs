@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
 import test from "node:test";
 import { changeId, createRepo, fakeAgent, useCopilotHome } from "./fixtures.mjs";
+import { COMMIT_MSG } from "./git.mjs";
 import { reply } from "./service.mjs";
 import { agentIdle, isTrustedRequest, startServer, stopServer } from "./server.mjs";
 
@@ -66,7 +67,7 @@ test("review API threads comments and hands them to the agent", async (t) => {
 
     const draft = { threadId: created.body.id, commentId: created.body.comments[0].id };
     assert.equal((await post("/api/edit", { ...draft, body: "Say hello instead" })).status, 200);
-    assert.deepEqual((await post("/api/send", {})).body, { sent: true, published: 1 });
+    assert.deepEqual((await post("/api/send", {})).body, { sent: true, published: 1, held: [] });
     assert.match(prompts[0], /"topic"/);
     assert.equal((await post("/api/discard", draft)).status, 400);
 
@@ -79,7 +80,6 @@ test("one Send publishes the comments of every listed repository", async (t) => 
     const { entry, headers, post, prompts, repo } = await openServer(t);
     const other = topicRepo(t);
     const detached = createRepo(t);
-    detached.git("switch", "-q", "--detach");
     const unborn = createRepo(t);
     unborn.git("symbolic-ref", "HEAD", "refs/heads/unborn");
     assert.equal((await post("/api/repositories/add", { path: "/nonexistent/repo" })).status, 400);
@@ -98,11 +98,19 @@ test("one Send publishes the comments of every listed repository", async (t) => 
         threadIds.push(created.body.id);
     }
     assert.equal((await post("/api/stack", { repository: repo.dir })).body.pendingElsewhere, 1);
+    const [base] = (await post("/api/stack", { repository: detached.dir, enable: true })).body.commits;
+    await post("/api/thread", { repository: detached.dir, change: base.change, patchset: 1, side: "b", path: COMMIT_MSG, line: 1, body: "Why?" });
+    detached.git("switch", "-q", "--detach");
 
-    assert.deepEqual((await post("/api/send", { repository: repo.dir })).body, { sent: true, published: 2 });
+    const sent = (await post("/api/send", { repository: repo.dir })).body;
+    assert.deepEqual([sent.sent, sent.published], [true, 2]);
+    assert.deepEqual(sent.held, [`Not sent from ${detached.dir}: Review needs a checked-out branch, but HEAD is detached.`]);
     assert.equal(prompts.length, 1);
     assert.ok(prompts[0].includes(repo.dir) && prompts[0].includes(other.dir));
     assert.ok(!prompts[0].includes(detached.dir) && !prompts[0].includes(unborn.dir));
+
+    detached.git("switch", "-q", "main");
+    assert.equal((await post("/api/stack", { repository: detached.dir })).body.drafts, 1, "held drafts stay unsent");
 
     // The page shows one repository but counts the others' threads, so their changes reach it too.
     const events = await fetch(`${entry.origin}/api/events`, { headers });

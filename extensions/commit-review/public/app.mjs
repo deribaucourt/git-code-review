@@ -29,7 +29,8 @@ function showToast(message) {
   toast.textContent = message;
   toast.dataset.shown = "";
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => delete toast.dataset.shown, 2500);
+  // Long enough to read: a path and a reason take longer than "Drafts published".
+  toastTimer = setTimeout(() => delete toast.dataset.shown, Math.max(2500, message.length * 60));
 }
 
 const review = createReview({ root: panel, post, showToast });

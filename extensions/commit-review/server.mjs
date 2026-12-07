@@ -11,6 +11,7 @@ import {
     editComment,
     getChange,
     getStack,
+    hasWaitingThreads,
     publishDrafts,
     reply,
     ReviewInputError,
@@ -113,7 +114,7 @@ function openStream(canvas, req, res) {
 // Runs a route on the listed repository the request names in `repository`.
 const inRepository = (route) => async (canvas, body) => route(await resolveRepository(canvas.workspace, body.repository), body, canvas);
 
-// Skips a repository that can't take part right now, such as one on a detached HEAD or with no commit yet.
+// Falls back for a repository that can't be read right now, such as one on a detached HEAD or with no commit yet.
 const unlessBroken = (promise, fallback) => promise.catch(() => fallback);
 
 const api = {
@@ -149,21 +150,27 @@ const api = {
         return { saved: true };
     }),
     // Publishes the drafts of every listed repository, then hands their open threads to the agent in one prompt.
+    // A repository that can't be read keeps its drafts, and is reported when it has comments waiting.
     "POST /api/send": async (canvas) => {
         let published = 0;
         const targets = [];
+        const held = [];
         for (const { root } of await listRepositories(canvas.workspace)) {
-            published += await unlessBroken(publishDrafts(root), 0);
-            const stack = await unlessBroken(getStack(root), null);
-            const unresolved = stack?.commits.reduce((total, commit) => total + commit.unresolved, 0);
-            if (unresolved) targets.push({ root, branch: stack.branch, unresolved });
+            try {
+                published += await publishDrafts(root);
+                const stack = await getStack(root);
+                const unresolved = stack.commits.reduce((total, commit) => total + commit.unresolved, 0);
+                if (unresolved) targets.push({ root, branch: stack.branch, unresolved });
+            } catch (error) {
+                if (await unlessBroken(hasWaitingThreads(root), false)) held.push(`Not sent from ${root}: ${error.message}`);
+            }
         }
-        if (!targets.length && !published) throw new ReviewInputError("There are no comments to send.");
+        if (!targets.length && !published) throw new ReviewInputError(held.join("\n") || "There are no comments to send.");
         if (targets.length) {
             await canvas.agent.send(buildAddressCommentsPrompt(targets));
             setWaiting(canvas, true);
         }
-        return { sent: targets.length > 0, published };
+        return { sent: targets.length > 0, published, held };
     },
     // Stops waiting even when the abort fails, so a session that went away never locks the page.
     "POST /api/cancel": async (canvas) => {

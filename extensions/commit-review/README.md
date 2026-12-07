@@ -22,7 +22,10 @@ add with **Select a new git repository…**, which asks for a path, absolute or
 relative to the workspace. The list is kept per workspace. Each repository
 keeps its own threads, and you can comment in several before sending:
 **Send to agent** publishes the drafts of every listed repository at once, and
-the prompt names each repository with unresolved threads.
+the prompt names each repository with unresolved threads. A repository on a
+detached HEAD, for example in the middle of a rebase, keeps its drafts. Send
+tells you which one it held back, and you can send again once its branch is
+checked out.
 
 ## Patchsets
 

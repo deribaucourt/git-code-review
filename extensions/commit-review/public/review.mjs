@@ -111,9 +111,10 @@ export function createReview({ root, post, showToast }) {
       disabled: stack.waiting || (!unresolved && !stack.drafts),
       title: "Publish your drafts and ask the agent to address every unresolved thread",
       onclick: (event) => run(async () => {
-        const { sent } = await post("/api/send", {});
+        const { sent, held } = await post("/api/send", {});
         if (sent) setWaiting(true);
-        else showToast("Drafts published");
+        if (held.length) showToast(held.join("\n"));
+        else if (!sent) showToast("Drafts published");
       }, event.currentTarget),
     });
 

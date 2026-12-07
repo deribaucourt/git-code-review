@@ -105,6 +105,7 @@ code {
   border-radius: var(--corner);
   background: var(--fg);
   color: var(--bg);
+  white-space: pre-line;
   visibility: hidden;
 }
 
