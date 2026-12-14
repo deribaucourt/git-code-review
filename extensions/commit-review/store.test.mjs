@@ -58,3 +58,14 @@ test("upgrades version 2 review files and preserves their threads", async (t) =>
     assert.equal(data.version, 3);
     assert.deepEqual(data.branches.topic, { ...branch, patchsets: {} });
 });
+
+test("rejects version 2 files without branches without changing them", async (t) => {
+    useCopilotHome(t);
+    const path = storePath("repo");
+    mkdirSync(dirname(path), { recursive: true });
+    const content = JSON.stringify({ format: "commit-review", version: 2 });
+    writeFileSync(path, content);
+
+    await assert.rejects(readStore("repo"), /left untouched/);
+    assert.equal(readFileSync(path, "utf8"), content);
+});

@@ -52,7 +52,7 @@ function upgradeFromVersion1(data) {
 }
 
 function upgradeFromVersion2(data) {
-    for (const branch of Object.values(data.branches)) {
+    for (const branch of Object.values(data.branches || {})) {
         if (branch && typeof branch === "object" && !Array.isArray(branch)) branch.patchsets ??= {};
     }
     data.version = 3;
