@@ -200,6 +200,27 @@ export function parsePatchsetRefs(output, branch) {
     return patchsets;
 }
 
+export async function readLegacyPatchsets(root) {
+    const { stdout } = await git(root, ["for-each-ref", "--format=%(refname)%1f%(objectname)", "refs/review/"]);
+    return stdout.split(/\r?\n/).filter(Boolean).flatMap((line) => {
+        const [ref, sha] = line.split(UNIT);
+        const match = ref.match(/^refs\/review\/(.+)\/([IT][0-9a-f]{40})\/(\d+)$/);
+        return match ? [{
+            ref,
+            branch: match[1],
+            change: match[2],
+            number: Number(match[3]),
+            sha,
+        }] : [];
+    });
+}
+
+export async function deleteLegacyPatchsets(root, refs) {
+    for (const { ref, sha } of refs) {
+        await git(root, ["update-ref", "-d", ref, sha]);
+    }
+}
+
 export async function readPatchsets(root, branch) {
     const { stdout } = await git(root, ["for-each-ref", "--format=%(refname)%1f%(objectname)", `refs/review/${branch}/`]);
     return parsePatchsetRefs(stdout, branch);

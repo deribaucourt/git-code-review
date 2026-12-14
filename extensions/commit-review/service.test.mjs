@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import test from "node:test";
 import { changeId, createRepo, useCopilotHome } from "./fixtures.mjs";
 import { COMMIT_MSG, repoContext, ROOT_BASE, titleKeys } from "./git.mjs";
+import { readStore, storePath } from "./store.mjs";
+import * as serviceModule from "./service.mjs";
 import {
     addThread,
     buildAddressCommentsPrompt,
@@ -31,6 +34,46 @@ function topicRepo(t) {
 const titleKey = (subject) => titleKeys.keyOf({ subject });
 
 const reviewRefs = (repo) => repo.git("for-each-ref", "--format=%(refname)", "refs/review/");
+
+test("migrates legacy patchset refs for all branches before removing them", async (t) => {
+    useCopilotHome(t);
+    const repo = createRepo(t);
+    repo.git("switch", "-q", "-c", "topic");
+    repo.commit(`Add one\n\nChange-Id: ${changeId(1)}`, { "one.txt": "1\n" });
+    const sha = repo.git("rev-parse", "HEAD");
+    const refs = [
+        [`refs/review/topic/${changeId(1)}/1`, sha],
+        [`refs/review/topic/sub/T${"2".repeat(40)}/3`, sha],
+    ];
+    for (const [ref, commitSha] of refs) repo.git("update-ref", ref, commitSha);
+
+    await serviceModule.migrateLegacyPatchsets(repo.dir, (await repoContext(repo.dir)).key);
+
+    assert.equal(reviewRefs(repo), "");
+    const data = await readStore((await repoContext(repo.dir)).key);
+    assert.deepEqual(data.branches.topic.patchsets, { [changeId(1)]: [{ number: 1, sha }] });
+    assert.deepEqual(data.branches["topic/sub"].patchsets, {
+        [`T${"2".repeat(40)}`]: [{ number: 3, sha }],
+    });
+});
+
+test("keeps legacy patchset refs when review-data migration fails", async (t) => {
+    useCopilotHome(t);
+    const repo = createRepo(t);
+    repo.git("switch", "-q", "-c", "topic");
+    repo.commit(`Add one\n\nChange-Id: ${changeId(1)}`, { "one.txt": "1\n" });
+    const ref = `refs/review/topic/${changeId(1)}/1`;
+    repo.git("update-ref", ref, "HEAD");
+    const path = storePath((await repoContext(repo.dir)).key);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "{broken");
+
+    await assert.rejects(
+        async () => serviceModule.migrateLegacyPatchsets(repo.dir, (await repoContext(repo.dir)).key),
+        /left untouched/,
+    );
+    assert.equal(repo.git("show-ref", "--verify", "--hash", ref).length, 40);
+});
 
 test("records nothing until review is enabled for the branch", async (t) => {
     const repo = topicRepo(t);

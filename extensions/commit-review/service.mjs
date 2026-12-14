@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import {
     COMMIT_MSG,
     commitMessage,
+    deleteLegacyPatchsets,
     diffLines,
     diffRevisions,
     fileLine,
@@ -13,6 +14,7 @@ import {
     listStack,
     parentRevision,
     patchFingerprint,
+    readLegacyPatchsets,
     readPatchsets,
     recordPatchsets,
     repoContext,
@@ -59,14 +61,41 @@ async function requireBranch(cwd) {
     return context;
 }
 
+export async function migrateLegacyPatchsets(root, repositoryKey) {
+    return serialized(`migration:${repositoryKey}`, async () => {
+        const existing = await readStore(repositoryKey);
+        if (existing.legacyPatchsetsMigrated) return 0;
+        const legacy = await readLegacyPatchsets(root);
+        if (!legacy.length && !Object.keys(existing.branches).length) return 0;
+        await updateStore(repositoryKey, (data) => {
+            for (const { branch: name, change, number, sha } of legacy) {
+                const branch = (data.branches[name] ??= { base: null, threads: [], patchsets: {} });
+                branch.patchsets ??= {};
+                const versions = branch.patchsets[change] ??= [];
+                if (!versions.some((version) => version.number === number)) {
+                    versions.push({ number, sha });
+                    versions.sort((a, b) => a.number - b.number);
+                }
+            }
+            data.legacyPatchsetsMigrated = true;
+        });
+        if (legacy.length) await deleteLegacyPatchsets(root, legacy);
+        return legacy.length;
+    });
+}
+
 // Resolves the branch's stack and records new patchsets when review is enabled for the branch.
 async function syncStack(cwd, { enable = false, recordOnly = false } = {}) {
     const context = recordOnly ? await repoContext(cwd) : await requireBranch(cwd);
     if (!context.branch) return null;
+    if (await migrateLegacyPatchsets(context.root, context.key)) changed(context);
     let entry = (await readStore(context.key)).branches[context.branch];
     if (!entry && recordOnly) return null;
     if (!entry && enable) {
-        entry = await updateStore(context.key, (data) => (data.branches[context.branch] ??= { base: null, threads: [] }));
+        entry = await updateStore(context.key, (data) => {
+            data.legacyPatchsetsMigrated = true;
+            return (data.branches[context.branch] ??= { base: null, threads: [], patchsets: {} });
+        });
     }
     const refs = await resolveBranchRefs(context.root, context.branch, entry?.base);
     const scheme = await keySchemeFor(context.root, refs.base?.ref);

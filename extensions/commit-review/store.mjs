@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const FORMAT = "commit-review";
-const VERSION = 2;
+const VERSION = 3;
 const queues = new Map();
 
 export function dataPath(...parts) {
@@ -32,6 +32,7 @@ export async function readStore(key) {
         data = null;
     }
     if (data?.format === FORMAT && data.version === 1) upgradeFromVersion1(data);
+    if (data?.format === FORMAT && data.version === 2) upgradeFromVersion2(data);
     if (data?.format !== FORMAT || data.version !== VERSION || !data.branches || typeof data.branches !== "object") {
         throw new Error(`Review data at ${path} is unreadable or from another version; it was left untouched.`);
     }
@@ -48,6 +49,13 @@ function upgradeFromVersion1(data) {
         }
     }
     data.version = 2;
+}
+
+function upgradeFromVersion2(data) {
+    for (const branch of Object.values(data.branches)) {
+        if (branch && typeof branch === "object" && !Array.isArray(branch)) branch.patchsets ??= {};
+    }
+    data.version = 3;
 }
 
 // Runs tasks sharing a key one after another, whatever their outcome.

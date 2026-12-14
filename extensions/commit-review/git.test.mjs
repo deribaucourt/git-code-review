@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { changeId, createRepo } from "./fixtures.mjs";
+import * as gitModule from "./git.mjs";
 import {
     changeIdKeys,
     diffLines,
@@ -131,6 +132,19 @@ test("patchset refs of nested branch names stay separate", () => {
     assert.deepEqual([...patchsets], [
         [changeId(1), [{ number: 1, sha: "a" }, { number: 2, sha: "b" }]],
         [`T${"f".repeat(40)}`, [{ number: 1, sha: "c" }]],
+    ]);
+});
+
+test("reads legacy patchset refs across nested branch names", async (t) => {
+    const repo = createRepo(t);
+    const sha = repo.git("rev-parse", "HEAD");
+    repo.git("update-ref", `refs/review/topic/${changeId(1)}/1`, sha);
+    repo.git("update-ref", `refs/review/topic/sub/${changeId(2)}/2`, sha);
+
+    const legacy = await gitModule.readLegacyPatchsets(repo.dir);
+    assert.deepEqual(legacy.map(({ branch, change, number, sha: commitSha }) => [branch, change, number, commitSha]), [
+        ["topic", changeId(1), 1, sha],
+        ["topic/sub", changeId(2), 2, sha],
     ]);
 });
 
