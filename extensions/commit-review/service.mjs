@@ -8,6 +8,7 @@ import {
     diffRevisions,
     fileLine,
     git,
+    hasCommit,
     isChangeId,
     isChangeKey,
     keySchemeFor,
@@ -63,8 +64,11 @@ async function requireBranch(cwd) {
 export async function migrateLegacyPatchsets(root, repositoryKey) {
     return serialized(`migration:${repositoryKey}`, async () => {
         const existing = await readStore(repositoryKey);
-        if (existing.legacyPatchsetsMigrated) return 0;
         const legacy = await readLegacyPatchsets(root);
+        if (existing.legacyPatchsetsMigrated) {
+            if (legacy.length) await deleteLegacyPatchsets(root, legacy);
+            return 0;
+        }
         if (!legacy.length && !Object.keys(existing.branches).length) return 0;
         await updateStore(repositoryKey, (data) => {
             for (const { branch: name, change, number, sha } of legacy) {
@@ -190,12 +194,18 @@ export async function getChange(cwd, { change, sha, base = "parent", patchset, f
     const shown = revisions.find((revision) => revision.number === patchset) || revisions.at(-1);
     const baseRevision = base === "parent" ? null : revisions.find((revision) => revision.number === base && revision !== shown) || null;
     const root = context.root;
+    const available = await Promise.all(revisions.map((revision) => hasCommit(root, revision.sha)));
+    const unavailableMessage = (revision) =>
+        `Patchset ${revision.number ?? "current"}'s commit is no longer available. Git may have pruned it after its reflog expired, so this patchset cannot be compared.`;
+    if (!available[revisions.indexOf(shown)]) throw new ReviewInputError(unavailableMessage(shown));
+    if (baseRevision && !available[revisions.indexOf(baseRevision)]) throw new ReviewInputError(unavailableMessage(baseRevision));
 
     const [files, message, baseMessage, fingerprints] = await Promise.all([
         parentRevision(root, shown.sha).then((parent) => diffWithFullFiles(root, baseRevision?.sha || parent, shown.sha, fullFiles)),
         commitMessage(root, shown.sha),
         baseRevision ? commitMessage(root, baseRevision.sha) : "",
-        Promise.all(revisions.map((revision) => revision.number && patchFingerprint(root, revision.sha))),
+        Promise.all(revisions.map((revision, index) =>
+            revision.number && available[index] ? patchFingerprint(root, revision.sha) : null)),
     ]);
     const messageFile = {
         path: COMMIT_MSG,
@@ -213,7 +223,8 @@ export async function getChange(cwd, { change, sha, base = "parent", patchset, f
         inStack: Boolean(commit),
         patchsets: revisions.map((revision, index) => ({
             ...revision,
-            rebaseOnly: index > 0 && fingerprints[index] === fingerprints[index - 1],
+            rebaseOnly: index > 0 && fingerprints[index] !== null && fingerprints[index - 1] !== null
+                && fingerprints[index] === fingerprints[index - 1],
         })),
         shown: shown.number,
         base: baseRevision?.number ?? "parent",

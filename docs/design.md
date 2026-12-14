@@ -31,8 +31,8 @@ The extension is meant for [awesome-copilot](https://github.com/github/awesome-c
 
 ## Anti-goals
 
-- Losing earlier patchsets to `git gc`, or losing comments because the agent rebased.
-- Changing the user's history, hooks or git config without being asked. Patchset refs under `refs/review/` are the only thing written into the repository.
+- Losing review comments because the agent rebased. Old patchset commits may be pruned by Git, but their comments remain in extension data.
+- Changing the user's history, hooks or git config without being asked. The extension does not write into the repository.
 - Duplicating an existing awesome-copilot extension, or straying from upstream's style so far that upstream wouldn't take the contribution.
 - Adding runtime dependencies. The SDK runtime resolves only `@github/copilot-sdk`, and the extension has no `package.json`.
 
@@ -68,23 +68,23 @@ When two commits on the stack share a key, the newest keeps it. The older one ge
 
 A change is identified by its local branch plus its key, the way Gerrit scopes a Change-Id to one branch. This is a builder call. It stops two worktrees, or two stacked branches, that share a key from fighting over one patchset list. A change cherry-picked to another branch starts a fresh history.
 
-A patchset is a git ref, `refs/review/<branch>/<key>/<n>`, pointing at the commit. `<branch>` is the local branch name, which git allows to contain slashes. The ref keeps old iterations alive through gc and stays out of branch listings. It lives in the common git dir, so every worktree sees it. The refs are the only record of patchsets: numbers come from `git for-each-ref refs/review/<branch>/<key>/`. A detached HEAD has no branch, so nothing gets recorded.
+A patchset number and its commit SHA live in the branch's entry in the private review file. This keeps tracking out of Git refs. When the extension first opens a repository with legacy `refs/review/*` refs, it imports all valid refs into the review file, writes that file atomically, then deletes the refs. If the write fails, it leaves the refs untouched.
 
-Recording is opt-in per repository and branch. It starts the first time the canvas opens on that branch or the agent calls a review tool there, which creates the branch's entry in the review file. This is a builder call. It keeps the extension from writing `refs/review/*` into a Gerrit checkout, where every commit already has a Change-Id, unless the user wants the review.
+Recording is opt-in per repository and branch. It starts the first time the canvas opens on that branch or the agent calls a review tool there, which creates the branch's entry in the review file. This is a builder call. It keeps the extension from creating review entries in a Gerrit checkout, where every commit already has a Change-Id, unless the user wants the review.
 
-Recording means walking base..HEAD and, for each key whose current SHA isn't its latest ref, creating ref n+1 with `git update-ref`. Recording runs:
+Recording means walking base..HEAD and, for each key whose current SHA differs from its latest stored patchset, appending the next number and SHA to the review file. Recording runs:
 - after every agent tool call (shell commands, file edits) in the session, through the SDK's post-tool-use hook or `tool.execution_complete` event, so an iteration is caught even when the canvas is closed. The hook input carries the working directory. Tool handlers get none, so they use the session's working directory. Both record every repository listed for that workspace,
 - on canvas open, on refresh, and before each review tool call.
 
 That needs the extension to start with the session instead of on first canvas open. The extension starts that way because it has no `extension.json`.
 
-A rebase that only changes the parent still creates a patchset, as in Gerrit. When patchset n and n-1 have the same diff against their parents, the patchset list marks n as "rebase only".
+A rebase that only changes the parent still creates a patchset, as in Gerrit. When patchset n and n-1 have the same diff against their parents, the patchset list marks n as "rebase only". Because the review file does not keep Git objects alive, normal reflog expiry and garbage collection may eventually prune old patchsets. The extension keeps their numbers, SHAs and threads, but reports an unavailable patchset when the user tries to compare it. The current patchset remains usable.
 
 ### Thread storage
 
 Threads live in private extension data, as the SDK canvas guidance recommends: `<copilot-home>/extension-data/commit-review/reviews/<repo-key>.json`. `<copilot-home>` is `$COPILOT_HOME`, or `~/.copilot` when unset. `<repo-key>` is a hash of the real path of the common git dir, so worktrees of one repository share their threads and other repositories never collide. The file has a format marker and a version, which are validated on read. A corrupt file is reported, never overwritten. Writes are atomic: a uniquely named temporary file, then a rename.
 
-The file is keyed by branch. Each branch entry holds the chosen base and that branch's threads.
+The file is keyed by branch. Each branch entry holds the chosen base, that branch's threads, and patchset numbers and SHAs keyed by change.
 
 The repositories under review are listed per workspace in `<copilot-home>/extension-data/commit-review/workspaces/<workspace-key>.json`, where `<workspace-key>` is a hash of the workspace's real path. The workspace's own repository, when it is one, always comes first and isn't stored; the file holds the ones the user added. An unreadable list reads as empty, since it only holds shortcuts.
 
@@ -130,7 +130,7 @@ With no base at all, or with `:root` chosen, the stack reaches down to the root 
 ### Testing
 
 Node's built-in runner (`node --test`), as upstream does, with the tests next to the source files. The user asked for VS Code test frameworks. That ask no longer applies, because nothing runs inside VS Code here.
-- Git module tests on temporary git repositories: Change-Id parsing, key schemes and their detection, stack building, recording patchsets on amend and rebase, refs surviving `git gc --prune=now`, no new patchset when nothing changed, diff parsing and compare ranges.
+- Git module tests on temporary git repositories: Change-Id parsing, key schemes and their detection, stack building, legacy-ref migration, patchset recording on amend and rebase without new refs, unavailable old patchsets after `git gc --prune=now`, no new patchset when nothing changed, diff parsing and compare ranges.
 - Store tests: create, reply, resolve, format validation, rejecting corrupt files, atomic writes, repo-key sharing across worktrees.
 - Server tests: the endpoints require the token and validate input, and closing the canvas doesn't wait for open connections.
 - Tool handler tests, calling the handlers directly.

@@ -3,8 +3,8 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import test from "node:test";
 import { changeId, createRepo, useCopilotHome } from "./fixtures.mjs";
-import { COMMIT_MSG, repoContext, ROOT_BASE, titleKeys } from "./git.mjs";
-import { readStore, storePath } from "./store.mjs";
+import { COMMIT_MSG, git, repoContext, ROOT_BASE, titleKeys } from "./git.mjs";
+import { readStore, storePath, updateStore } from "./store.mjs";
 import * as serviceModule from "./service.mjs";
 import {
     addThread,
@@ -37,7 +37,7 @@ const reviewRefs = (repo) => repo.git("for-each-ref", "--format=%(refname)", "re
 
 test("migrates legacy patchset refs for all branches before removing them", async (t) => {
     useCopilotHome(t);
-    const repo = createRepo(t);
+    const repo = createRepo(t, { changeIds: true });
     repo.git("switch", "-q", "-c", "topic");
     repo.commit(`Add one\n\nChange-Id: ${changeId(1)}`, { "one.txt": "1\n" });
     const sha = repo.git("rev-parse", "HEAD");
@@ -73,6 +73,25 @@ test("keeps legacy patchset refs when review-data migration fails", async (t) =>
         /left untouched/,
     );
     assert.equal(repo.git("show-ref", "--verify", "--hash", ref).length, 40);
+});
+
+test("retries cleanup of legacy refs after their mapping was saved", async (t) => {
+    useCopilotHome(t);
+    const repo = createRepo(t);
+    repo.git("switch", "-q", "-c", "topic");
+    const sha = repo.commit(`Add one\n\nChange-Id: ${changeId(1)}`, { "one.txt": "1\n" });
+    const key = (await repoContext(repo.dir)).key;
+    const ref = `refs/review/topic/${changeId(1)}/1`;
+    repo.git("update-ref", ref, sha);
+    await updateStore(key, (data) => {
+        data.legacyPatchsetsMigrated = true;
+        data.branches.topic = { base: null, threads: [], patchsets: { [changeId(1)]: [{ number: 1, sha }] } };
+    });
+
+    await serviceModule.migrateLegacyPatchsets(repo.dir, key);
+
+    assert.equal(reviewRefs(repo), "");
+    assert.deepEqual((await readStore(key)).branches.topic.patchsets[changeId(1)], [{ number: 1, sha }]);
 });
 
 test("records nothing until review is enabled for the branch", async (t) => {
@@ -174,6 +193,39 @@ test("runs the Gerrit loop: comment, amend, reply, resolve and compare patchsets
     assert.equal(parentView.base, "parent");
     assert.deepEqual(parentView.anchors.left, { patchset: 2, side: "a" });
     assert.ok(events.length >= 5, "every patchset and thread change is announced");
+});
+
+test("keeps the current patchset available after Git prunes an older one", async (t) => {
+    useCopilotHome(t);
+    const repo = createRepo(t, { changeIds: true });
+    repo.git("switch", "-q", "-c", "topic");
+    const oldSha = repo.commit(`Add one\n\nChange-Id: ${changeId(1)}`, { "one.txt": "one\n" });
+    await getStack(repo.dir, { enable: true });
+    const thread = await addThread(repo.dir, {
+        change: changeId(1), patchset: 1, side: "b", path: "one.txt", line: 1, body: "Remember this",
+    });
+    repo.commit(`Add one\n\nChange-Id: ${changeId(1)}`, { "one.txt": "updated\n" }, "--amend");
+    await getStack(repo.dir);
+    repo.commit(`Add one\n\nChange-Id: ${changeId(1)}`, { "one.txt": "latest\n" }, "--amend");
+    await getStack(repo.dir);
+    const latestSha = repo.git("rev-parse", "HEAD");
+
+    repo.git("reflog", "expire", "--expire=now", "--all");
+    repo.git("gc", "-q", "--prune=now");
+    assert.ok((await git(repo.dir, ["cat-file", "-e", `${oldSha}^{commit}`], { allowFailure: true })).error);
+
+    const current = await getChange(repo.dir, { change: changeId(1) });
+    assert.equal(current.sha, latestSha);
+    assert.deepEqual(current.patchsets.map(({ number }) => number), [1, 2, 3]);
+    assert.ok(current.patchsets.every(({ rebaseOnly }) => !rebaseOnly));
+    assert.equal(current.threads[0].id, thread.id);
+    await assert.rejects(
+        getChange(repo.dir, { change: changeId(1), patchset: 3, base: 1 }),
+        /patchset 1.*Git may have pruned it.*cannot be compared/i,
+    );
+    const store = await readStore((await repoContext(repo.dir)).key);
+    assert.deepEqual(store.branches.topic.patchsets[changeId(1)].map(({ number }) => number), [1, 2, 3]);
+    assert.equal(store.branches.topic.threads.length, 1);
 });
 
 test("drafts stay editable and hidden from the agent until published", async (t) => {

@@ -35,6 +35,11 @@ export async function git(cwd, args, { allowFailure = false, maxBuffer = 2 * 102
     }
 }
 
+export async function hasCommit(root, sha) {
+    const result = await git(root, ["cat-file", "-e", `${sha}^{commit}`], { allowFailure: true });
+    return !result.error;
+}
+
 export async function repoContext(cwd) {
     const { stdout } = await git(cwd, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
     const [root, commonDir] = stdout.split(/\r?\n/);

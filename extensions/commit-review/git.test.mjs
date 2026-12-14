@@ -131,6 +131,13 @@ test("reads legacy patchset refs across nested branch names", async (t) => {
     ]);
 });
 
+test("checks whether a patchset commit object is available", async (t) => {
+    const repo = createRepo(t);
+    const sha = repo.git("rev-parse", "HEAD");
+    assert.equal(await gitModule.hasCommit(repo.dir, sha), true);
+    assert.equal(await gitModule.hasCommit(repo.dir, "f".repeat(40)), false);
+});
+
 test("records a new patchset only when a change's commit moves without creating refs", async (t) => {
     const repo = createRepo(t);
     repo.git("switch", "-q", "-c", "topic");

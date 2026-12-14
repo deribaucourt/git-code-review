@@ -46,10 +46,16 @@ How the canvas recognizes a change depends on the project:
 
 The bundled `git-commit-review` skill tells the agent the rules for each case.
 
-Once you've opened the canvas on a branch, it records patchsets after each of
-the agent's tool calls and whenever you reload. Each patchset is kept under
-`refs/review/<branch>/<key>/<n>` in the repository so `git gc` doesn't drop old
-versions. Delete those refs to forget them.
+Once you've opened the canvas on a branch, it records patchset numbers and
+commit SHAs in the repository's review data under your Copilot extension data
+directory. It creates no Git refs. Existing `refs/review/*` refs are imported
+and removed the next time you review that repository.
+
+Git may eventually prune old commits that aren't reachable from a branch or
+reflog. The canvas keeps their patchset entries and comments, but can't compare
+an old patchset once its commit object is gone. The current patchset remains
+available. How long old commits survive depends on the repository's Git
+reflog and garbage-collection settings.
 
 ## Agent tools
 
