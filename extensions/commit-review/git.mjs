@@ -180,26 +180,6 @@ export async function resolveBranchRefs(root, branch, chosenBase) {
     };
 }
 
-export function patchsetRef(branch, change, number) {
-    return `refs/review/${branch}/${change}/${number}`;
-}
-
-export function parsePatchsetRefs(output, branch) {
-    const prefix = `refs/review/${branch}/`;
-    const patchsets = new Map();
-    for (const line of output.split(/\r?\n/).filter(Boolean)) {
-        const [ref, sha] = line.split(UNIT);
-        // The anchored match skips refs of branches nested under this one (feature vs feature/sub).
-        const match = ref.startsWith(prefix) && ref.slice(prefix.length).match(/^([IT][0-9a-f]{40})\/(\d+)$/);
-        if (!match) continue;
-        const list = patchsets.get(match[1]) || [];
-        list.push({ number: Number(match[2]), sha });
-        patchsets.set(match[1], list);
-    }
-    for (const list of patchsets.values()) list.sort((a, b) => a.number - b.number);
-    return patchsets;
-}
-
 export async function readLegacyPatchsets(root) {
     const { stdout } = await git(root, ["for-each-ref", "--format=%(refname)%1f%(objectname)", "refs/review/"]);
     return stdout.split(/\r?\n/).filter(Boolean).flatMap((line) => {
@@ -221,13 +201,8 @@ export async function deleteLegacyPatchsets(root, refs) {
     }
 }
 
-export async function readPatchsets(root, branch) {
-    const { stdout } = await git(root, ["for-each-ref", "--format=%(refname)%1f%(objectname)", `refs/review/${branch}/`]);
-    return parsePatchsetRefs(stdout, branch);
-}
-
-// Creates patchset n+1 for every change whose commit moved. Returns whether anything was recorded.
-export async function recordPatchsets(root, branch, stack, patchsets) {
+// Records patchset n+1 for every change whose commit moved. Returns whether anything changed.
+export function recordPatchsets(stack, patchsets) {
     let recorded = false;
     for (const commit of stack) {
         if (!commit.change) continue;
@@ -235,8 +210,6 @@ export async function recordPatchsets(root, branch, stack, patchsets) {
         const latest = list.at(-1);
         if (latest?.sha === commit.sha) continue;
         const number = (latest?.number || 0) + 1;
-        await git(root, ["update-ref", "-m", "commit-review: record patchset",
-            patchsetRef(branch, commit.change, number), commit.sha, ""]);
         list.push({ number, sha: commit.sha });
         patchsets.set(commit.change, list);
         recorded = true;

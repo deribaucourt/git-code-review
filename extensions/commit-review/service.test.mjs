@@ -91,7 +91,21 @@ test("records nothing until review is enabled for the branch", async (t) => {
         { subject: "Add misc", change: titleKey("Add misc"), patchset: 1 },
         { subject: "Add greeting", change: changeId(1), patchset: 1 },
     ]);
-    assert.equal(reviewRefs(repo), `refs/review/topic/${changeId(1)}/1\nrefs/review/topic/${titleKey("Add misc")}/1`);
+    assert.equal(reviewRefs(repo), "");
+    const stored = await readStore((await repoContext(repo.dir)).key);
+    assert.deepEqual(stored.branches.topic.patchsets, {
+        [titleKey("Add misc")]: [{ number: 1, sha: after.commits[0].sha }],
+        [changeId(1)]: [{ number: 1, sha: after.commits[1].sha }],
+    });
+});
+
+test("concurrent stack refreshes persist each patchset only once", async (t) => {
+    const repo = topicRepo(t);
+    const results = await Promise.all(Array.from({ length: 8 }, () => getStack(repo.dir, { enable: true })));
+    assert.ok(results.every((result) => result.commits.every((commit) => commit.patchset === 1)));
+    const stored = await readStore((await repoContext(repo.dir)).key);
+    assert.ok(Object.values(stored.branches.topic.patchsets).every((versions) => versions.length === 1));
+    assert.equal(reviewRefs(repo), "");
 });
 
 test("reviews the whole history down to the root commit when no base branch exists", async (t) => {

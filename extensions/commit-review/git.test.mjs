@@ -9,11 +9,9 @@ import {
     keyStack,
     listBranches,
     listStack,
-    parsePatchsetRefs,
     parseStackRecords,
     parseUnifiedDiff,
     patchFingerprint,
-    readPatchsets,
     recordPatchsets,
     resolveBranchRefs,
     titleKeys,
@@ -120,21 +118,6 @@ test("detects Change-Ids in the base history or the agent and contributor guidel
     assert.equal(await usesChangeIds(repo.dir, "main"), true);
 });
 
-test("patchset refs of nested branch names stay separate", () => {
-    const line = (ref, sha) => `${ref}\x1f${sha}`;
-    const patchsets = parsePatchsetRefs([
-        line(`refs/review/topic/${changeId(1)}/2`, "b"),
-        line(`refs/review/topic/${changeId(1)}/1`, "a"),
-        line(`refs/review/topic/sub/${changeId(1)}/1`, "x"),
-        line(`refs/review/topic/T${"f".repeat(40)}/1`, "c"),
-        line(`refs/review/topic/Inot-a-key/1`, "d"),
-    ].join("\n"), "topic");
-    assert.deepEqual([...patchsets], [
-        [changeId(1), [{ number: 1, sha: "a" }, { number: 2, sha: "b" }]],
-        [`T${"f".repeat(40)}`, [{ number: 1, sha: "c" }]],
-    ]);
-});
-
 test("reads legacy patchset refs across nested branch names", async (t) => {
     const repo = createRepo(t);
     const sha = repo.git("rev-parse", "HEAD");
@@ -148,31 +131,27 @@ test("reads legacy patchset refs across nested branch names", async (t) => {
     ]);
 });
 
-test("records a new patchset only when a change's commit moves, and keeps it through gc", async (t) => {
+test("records a new patchset only when a change's commit moves without creating refs", async (t) => {
     const repo = createRepo(t);
     repo.git("switch", "-q", "-c", "topic");
     repo.commit(`Add one\n\nChange-Id: ${changeId(1)}`, { "one.txt": "1\n" });
     repo.commit(`Add two\n\nChange-Id: ${changeId(2)}`, { "two.txt": "2\n" });
 
-    const record = async () => {
-        const stack = await listStack(repo.dir, "main", changeIdKeys);
-        const patchsets = await readPatchsets(repo.dir, "topic");
-        return { recorded: await recordPatchsets(repo.dir, "topic", stack, patchsets), patchsets };
-    };
-    const first = await record();
-    assert.equal(first.recorded, true);
-    assert.deepEqual([...first.patchsets.values()].map((list) => list.length), [1, 1]);
-    assert.equal((await record()).recorded, false);
+    const stack = await listStack(repo.dir, "main", changeIdKeys);
+    const patchsets = new Map();
+    assert.equal(await Promise.resolve(recordPatchsets(stack, patchsets)), true);
+    assert.deepEqual([...patchsets.values()].map((list) => list.map(({ number }) => number)), [[1], [1]]);
+    assert.equal(await Promise.resolve(recordPatchsets(stack, patchsets)), false);
+    assert.equal(repo.git("for-each-ref", "--format=%(refname)", "refs/review/"), "");
 
     const ps1 = repo.git("rev-parse", "HEAD");
     repo.commit(`Add two, amended\n\nChange-Id: ${changeId(2)}`, { "two.txt": "2b\n" }, "--amend");
-    const { patchsets } = await record();
+    const amended = await listStack(repo.dir, "main", changeIdKeys);
+    assert.equal(await Promise.resolve(recordPatchsets(amended, patchsets)), true);
     assert.deepEqual(patchsets.get(changeId(2)).map((ps) => ps.number), [1, 2]);
     assert.deepEqual(patchsets.get(changeId(1)).map((ps) => ps.number), [1]);
-
-    repo.git("reflog", "expire", "--expire=now", "--all");
-    repo.git("gc", "-q", "--prune=now");
-    assert.equal(repo.git("cat-file", "-t", ps1), "commit");
+    assert.equal(patchsets.get(changeId(2))[0].sha, ps1);
+    assert.equal(repo.git("for-each-ref", "--format=%(refname)", "refs/review/"), "");
 });
 
 test("spots rebase-only patchsets by fingerprint", async (t) => {

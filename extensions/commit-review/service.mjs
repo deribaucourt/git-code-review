@@ -15,7 +15,6 @@ import {
     parentRevision,
     patchFingerprint,
     readLegacyPatchsets,
-    readPatchsets,
     recordPatchsets,
     repoContext,
     ROOT_BASE,
@@ -102,8 +101,15 @@ async function syncStack(cwd, { enable = false, recordOnly = false } = {}) {
     const stack = await listStack(context.root, refs.base?.ref, scheme);
     const patchsets = entry
         ? await serialized(`record:${context.key}`, async () => {
-            const current = await readPatchsets(context.root, context.branch);
-            if (await recordPatchsets(context.root, context.branch, stack, current)) changed(context);
+            const { patchsets: current, recorded } = await updateStore(context.key, (data) => {
+                const branch = data.branches[context.branch];
+                branch.patchsets ??= {};
+                const current = new Map(Object.entries(branch.patchsets));
+                const recorded = recordPatchsets(stack, current);
+                branch.patchsets = Object.fromEntries(current);
+                return { patchsets: current, recorded };
+            });
+            if (recorded) changed(context);
             return current;
         })
         : new Map();
